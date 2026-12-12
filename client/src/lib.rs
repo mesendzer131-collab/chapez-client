@@ -6,6 +6,9 @@ mod nickname;
 mod perspective;
 mod visuals;
 mod mining;
+mod combat_helpers;
+mod storage;
+mod renderer;
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -72,6 +75,7 @@ static PK_SPARK: OnceLock<ParticleKey> = OnceLock::new();
 static PK_END_ROD: OnceLock<ParticleKey> = OnceLock::new();
 static PK_DUST: OnceLock<ParticleKey> = OnceLock::new();
 static WIND_ITEM: OnceLock<ItemKey> = OnceLock::new();
+static SWORD_ITEMS: OnceLock<Vec<ItemKey>> = OnceLock::new();
 
 /// Air (and a few passable states) answer `is_ladder` for the local player
 /// while Fly or Spider is on. Every wall therefore climbs like a ladder, and
@@ -110,11 +114,9 @@ const VIEWS: [CameraType; 3] = [
 ];
 
 // ---- Palette (dark glass, one accent) -----------------------------------
-const GLASS1: u32 = 0xf010141e;
 const GLASS2: u32 = 0xe0182030;
 const GLASS3: u32 = 0xb0202a3c;
 const LINE: u32 = 0x0fffffff;
-const LINE2: u32 = 0x1fffffff;
 const TXT: u32 = 0xffe8ecf2;
 const TXT2: u32 = 0xff8a94a6;
 const TXT3: u32 = 0xff4a5262;
@@ -188,6 +190,10 @@ struct DamageLabel {
 
 #[derive(Default)]
 struct Mod {
+    storage: Mutex<storage::Finder>,
+    totem_tick: AtomicU32,
+    pearl_tick: AtomicU32,
+    pearl_restore: AtomicU32,
     mining: Mutex<mining::Miner>,
     // Frame / timing.
     frame_count: AtomicU32,
@@ -262,7 +268,9 @@ struct ModDef {
 const CATS: [&str; 7] = ["БОЙ", "ДВИЖЕНИЕ", "ВИЗУАЛ", "ИНТЕРФЕЙС", "КОСМЕТИКА", "ПРОЧЕЕ", "ПРОФИЛИ"];
 const CONFIG_CAT: u32 = 6;
 
-static COMBAT_MODS: [ModDef; 7] = [
+static COMBAT_MODS: [ModDef; 9] = [
+    ModDef { key: "autototem", label: "Автототем", hint: "-" },
+    ModDef { key: "pearlchase", label: "Перл за целью", hint: "-" },
     ModDef { key: "killaura", label: "Килаура", hint: "K" },
     ModDef { key: "killaura_v2", label: "Килаура V2", hint: "-" },
     ModDef { key: "hvh", label: "ХвХ: орбита", hint: "H" },
@@ -279,7 +287,9 @@ static MOVEMENT_MODS: [ModDef; 6] = [
     ModDef { key: "fly", label: "Полёт", hint: "G" },
     ModDef { key: "speedhack", label: "Ускорение", hint: "V" },
 ];
-static RENDER_MODS: [ModDef; 20] = [
+static RENDER_MODS: [ModDef; 22] = [
+    ModDef { key: "arrowdirection", label: "Направление стрел", hint: "-" },
+    ModDef { key: "customsky", label: "Космическое небо", hint: "-" },
     ModDef { key: "esp", label: "Подсветка игроков", hint: "X" },
     ModDef { key: "esp3d", label: "Объёмные рамки", hint: "B" },
     ModDef { key: "tracers", label: "Линии к игрокам", hint: "T" },
@@ -317,7 +327,8 @@ static COSMETIC_MODS: [ModDef; 2] = [
     ModDef { key: "trails", label: "Следы", hint: "-" },
     ModDef { key: "cosmetics", label: "Плащ и крылья", hint: "-" },
 ];
-static MISC_MODS: [ModDef; 6] = [
+static MISC_MODS: [ModDef; 7] = [
+    ModDef { key: "chestfinder", label: "Поиск сундуков", hint: "-" },
     ModDef { key: "automine", label: "Автодобыча алмазов", hint: "-" },
     ModDef { key: "housebuilder", label: "Постройка дома", hint: "-" },
     ModDef { key: "hitsound", label: "Звук удара", hint: "-" },
@@ -327,7 +338,8 @@ static MISC_MODS: [ModDef; 6] = [
 ];
 /// Config actions. Clicking a row applies/loads it; slot rows also have a
 /// "SAVE CURRENT" button in the right panel.
-static CONFIG_MODS: [ModDef; 12] = [
+static CONFIG_MODS: [ModDef; 13] = [
+    ModDef { key: "preset_funtime", label: "Фантайм", hint: "CFG" },
     ModDef { key: "preset_autocrit", label: "Автобой: прыжок", hint: "CFG" },
     ModDef { key: "preset_v2", label: "Автобой: V2", hint: "CFG" },
     ModDef { key: "preset_fullrange", label: "Профиль: дальний рывок", hint: "CFG" },
@@ -496,7 +508,7 @@ fn set_num(host: &dyn ClientHost, key: &str, value: f64, step: f64) {
 // current settings to files in the mod's own data folder and load them back.
 
 const CFG_TOGGLES: &[&str] = &[
-    "killaura_v2", "automine",
+    "autototem", "ka_autojump", "ka_animals", "pearlchase", "arrowdirection", "customsky", "killaura_v2", "automine",
     "killaura", "hvh", "hvh_crits", "hvh_spin", "hvh_bhop", "hvh_speedhack",
     "fullrange", "mace", "criticals", "packetcrit", "reach_on", "sprint", "spider",
     "safewalk", "scaffold", "bridge_walk", "housebuilder", "fly", "fly_air", "speedhack", "esp", "esp3d",
@@ -505,13 +517,14 @@ const CFG_TOGGLES: &[&str] = &[
     "visualfx", "visualfx_marker", "visualfx_ring", "noclip", "chatspam", "fpsboost",
     "zoom", "staticfov", "clearfog", "xhair", "blockoverlay", "trails", "keystrokes",
     "cps", "potionhud", "killeffect", "glow", "lowfire", "clearwater", "armorhud",
-    "cosmetics",
+    "cosmetics", "chestfinder",
     "freelook", "clearlava", "guiblur", "particles", "modulelist", "scoreboard",
     "nickswitcher",
     "xhair_outline", "xhair_dot", "xhair_dynamic", "hud_ping", "hud_coords", "hud_facing",
     "armor_hands", "trail_moving",
 ];
 const CFG_RANGES: &[&str] = &[
+    "chest_radius",
     "build_rate",
     "speed", "ka_range", "ka_cps", "ka_speed", "hvh_range", "hvh_radius",
     "hvh_speed", "hvh_cps", "crit_range", "mace_range", "mace_cps", "chat_rate",
@@ -526,6 +539,7 @@ const CFG_CHOICES: &[&str] = &["ka_rot", "sword_style", "accent", "esp_targets",
 /// Values every built-in default setting sits at. `preset_reset` writes these
 /// back so a reset really returns the mod to a fresh install.
 const CFG_DEFAULTS: &[(&str, &str)] = &[
+    ("chestfinder", "false"), ("chest_radius", "1000"),
     ("bridge_walk", "true"), ("build_rate", "20"),
     ("hvh_crits", "true"), ("hvh_spin", "true"), ("hvh_bhop", "true"),
     ("hvh_speedhack", "true"), ("fly_air", "true"), ("hitsound", "true"),
@@ -614,11 +628,15 @@ fn load_slot(host: &dyn ClientHost, slot: u32) -> Result<(), String> {
 /// so exactly one playstyle is active afterwards.
 fn apply_preset(host: &dyn ClientHost, name: &str) {
     match name {
-        "preset_autocrit" | "preset_v2" => {
+        "preset_autocrit" | "preset_v2" | "preset_funtime" => {
             for key in ["hvh", "fullrange", "mace", "criticals", "fly", "speedhack", "scaffold", "housebuilder", "automine"] {
                 set_on(host, key, false);
             }
-            set_on(host, "killaura", name == "preset_autocrit");
+            set_on(host, "killaura", name != "preset_v2");
+            set_on(host, "ka_autojump", name != "preset_v2");
+            set_on(host, "autototem", name == "preset_funtime");
+            set_on(host, "pearlchase", false);
+            set_on(host, "ka_animals", name != "preset_funtime");
             set_on(host, "killaura_v2", name == "preset_v2");
             set_on(host, "reach_on", false);
             set_num(host, "ka_range", 3.0, 0.1);
@@ -747,6 +765,12 @@ enum Ctl {
 
 fn controls(key: &str) -> Vec<Ctl> {
     match key {
+        "chestfinder" => vec![
+            Ctl::Slider("chest_radius", "РАДИУС ПОИСКА", 16.0, 1000.0, 16.0),
+            Ctl::Info("СИНИЙ МАРШРУТ", "По доступной поверхности рядом"),
+            Ctl::Info("ПАМЯТЬ", "Сундуки после выгрузки чанка"),
+            Ctl::Info("НЕИЗВЕСТНЫЕ ЧАНКИ", "Сервер не передаёт их содержимое"),
+        ],
         "scaffold" => vec![
             Ctl::Toggle("bridge_walk", "АВТОХОДЬБА"),
             Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
@@ -763,11 +787,28 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Info("ТАБЛИЦА СЕРВЕРА", "Можно скрыть"),
             Ctl::Info("ДАЛЬНОСТЬ УДАРА", "Окончательное решение сервера"),
         ],
-        "killaura" | "killaura_v2" => vec![
+        "killaura" => vec![
+            Ctl::Toggle("ka_animals", "АТАКОВАТЬ ЖИВОТНЫХ"),
+            Ctl::Toggle("pearlchase", "ПЕРЛ ЗА ЦЕЛЬЮ"),
             Ctl::Slider("ka_range", "ДАЛЬНОСТЬ", 2.5, 6.0, 0.1),
             Ctl::Toggle("reach_on", "УВЕЛИЧЕННАЯ ДАЛЬНОСТЬ"),
-            Ctl::Info("АТАКА", "По откату; V2 без автопрыжка"),
+            Ctl::Info("АТАКА", "Полный откат, прыжок и крит на спаде"),
         ],
+        "killaura_v2" => vec![
+            Ctl::Toggle("ka_animals", "АТАКОВАТЬ ЖИВОТНЫХ"),
+            Ctl::Toggle("pearlchase", "ПЕРЛ ЗА ЦЕЛЬЮ"),
+            Ctl::Slider("ka_range", "ДАЛЬНОСТЬ", 2.5, 6.0, 0.1),
+            Ctl::Toggle("reach_on", "УВЕЛИЧЕННАЯ ДАЛЬНОСТЬ"),
+            Ctl::Info("АТАКА", "Пакетный крит без локального прыжка"),
+            Ctl::Info("СЕРВЕР", "Может отклонить пакетный крит"),
+        ],
+        "autototem" => vec![Ctl::Info("ТОТЕМ", "Поддерживает тотем в левой руке"),
+            Ctl::Info("ИНВЕНТАРЬ", "Тотем нужен в основном инвентаре"),
+            Ctl::Info("ОБМЕН", "Заменяет предмет левой руки")],
+        "pearlchase" => vec![Ctl::Info("ПЕРЛ", "Нужен перл в горячей панели"),
+            Ctl::Info("ЦЕЛЬ", "В 6–24 блоках, раз в 5 секунд")],
+        "arrowdirection" => vec![Ctl::Info("СТРЕЛЫ", "Линия текущего направления полёта")],
+        "customsky" => vec![Ctl::Info("НЕБО", "Фиолетовый купол со звёздами")],
         "automine" => vec![Ctl::Info("ДОБЫЧА", "Возьмите железную кирку или лучше"),
             Ctl::Info("ПОИСК", "Руда в загруженных блоках рядом")],
         "criticals" => vec![Ctl::Info("КРИТ V1", "Подход: прыжок и удар на спаде")],
@@ -789,7 +830,7 @@ fn controls(key: &str) -> Vec<Ctl> {
         "reach_on" => vec![Ctl::Slider("reach", "ДАЛЬНОСТЬ УДАРА", 3.0, 8.0, 0.1)],
         "chatspam" => vec![Ctl::Slider("chat_rate", "СООБЩЕНИЙ В СЕКУНДУ", 1.0, 10.0, 1.0)],
         "slot1" | "slot2" | "slot3" => vec![Ctl::Button("ЗАГРУЗИТЬ ПРОФИЛЬ"), Ctl::Button("СОХРАНИТЬ ПРОФИЛЬ")],
-        "preset_autocrit" | "preset_v2" | "preset_fullrange" | "preset_rage" | "preset_legit" | "preset_visual" | "preset_movement" => {
+        "preset_funtime" | "preset_autocrit" | "preset_v2" | "preset_fullrange" | "preset_rage" | "preset_legit" | "preset_visual" | "preset_movement" => {
             vec![Ctl::Button("ПРИМЕНИТЬ ПРОФИЛЬ")]
         }
         "preset_reset" => vec![Ctl::Button("СБРОСИТЬ НАСТРОЙКИ")],
@@ -978,11 +1019,12 @@ fn visible_controls(l: Lay) -> usize {
 
 fn module_description(key: &str) -> &'static str {
     match key {
+        "preset_funtime" => "Килаура с автопрыжком, обычная дальность 3 блока и автототем. Нажмите применить.",
         "preset_autocrit" => "Готовый автобой: наведение, прыжок и удар по откату. Дальность 3 блока. Нажмите применить.",
         "preset_v2" => "Автонаведение без прыжка. Удары только на естественном спаде и после отката оружия.",
-        "killaura_v2" => "Наведение без автопрыжка. Для крита нужно падать: прыгайте вручную или сходите с блока. На земле удар ожидает.",
+        "killaura_v2" => "Наведение, полный откат и пакетная попытка крита без локального прыжка. Результат зависит от сервера.",
         "automine" => "Ищет алмазы рядом и строит путь с добычей препятствий. Не видит скрытые сервером руды. Останавливается у жидкостей и опасных обрывов.",
-        "killaura" => "Автоматический прыжок и удар по игроку на спаде. Только после полного отката оружия.",
+        "killaura" => "Наведение, прыжок заранее к откату оружия и удар только на падении. Ждёт условий крита.",
         "criticals" => "Крит V1: подойдите к игроку — автоматический прыжок и удар на спаде. В воде и на лестнице крит невозможен.",
         "reach_on" => "Увеличивает выбор цели точно под прицелом. Стены перекрывают удар. Допустимую дальность определяет сервер.",
         "hvh" => "Обход противника по кругу и критические удары по откату. Без вращения камеры и ускорения.",
@@ -1008,7 +1050,8 @@ fn module_description(key: &str) -> &'static str {
         "clearfog" => "Убирает туман вдали, в воде и лаве.",
         "scoreboard" => "Скрывает боковую таблицу сервера.",
         "trails" => "След из частиц за игроком.",
-        "cosmetics" => "Локальные плащ, крылья или нимб из частиц.",
+        "cosmetics" => "Анимированные геометрические крылья, плащ или нимб. Видны локально в третьем лице.",
+        "chestfinder" => "Сундуки в радиусе до 1000 блоков: загруженные и запомненные за сеанс. Синий путь показывает доступный участок поверхности.",
         "sdk_info" => "Доступные возможности и ограничения движка.",
         "nickswitcher" => "Меняет локальное отображение ника в чате и над игроком.",
         "preset_reset" => "Восстанавливает исходные настройки. Профили сохраняются.",
@@ -1267,6 +1310,7 @@ fn key_cap(batch: &mut dyn DrawContext, rect: [f32; 4], label: &str, down: bool,
 
 struct Target {
     entity: EntityRef,
+    aim: [f64; 3],
     center: [f64; 3],
     dist: f64,
     angle: f32,
@@ -1340,10 +1384,10 @@ fn find_target(host: &dyn ClientHost, range: f64, by_angle: bool) -> Option<Targ
         if e == local || e.id() == local_id {
             continue;
         }
-        // Aiming is for real players only: armor stands, mobs and every other
-        // entity are ignored even when they are closer to the crosshair.
         let Some(kind) = e.kind(host) else { continue };
-        if kind.id(host) != "minecraft:player" {
+        let kind_id = kind.id(host);
+        if kind_id != "minecraft:player" && !(on(host, "ka_animals")
+            && (on(host, "killaura") || on(host, "killaura_v2")) && combat_helpers::animal(&kind_id)) {
             continue;
         }
         if skip_kind(host, e) {
@@ -1368,7 +1412,8 @@ fn find_target(host: &dyn ClientHost, range: f64, by_angle: bool) -> Option<Targ
         if dist > range {
             continue;
         }
-        let angle = logic::angle_between(view, (logic::yaw_to(eye, center), logic::pitch_to(eye, center)));
+        let aim = combat_helpers::nearest_aim(eye, b.min, b.max);
+        let angle = logic::angle_between(view, (logic::yaw_to(eye, aim), logic::pitch_to(eye, aim)));
         let better = match &best {
             None => true,
             Some(cur) => {
@@ -1382,6 +1427,7 @@ fn find_target(host: &dyn ClientHost, range: f64, by_angle: bool) -> Option<Targ
         if better {
             best = Some(Target {
                 entity: e,
+                aim,
                 center,
                 dist,
                 angle,
@@ -1415,14 +1461,19 @@ fn play_ui(host: &dyn ClientHost, id: &str) {
 fn strength(host: &dyn ClientHost) -> f32 {
     host.local_player()
         .and_then(|p| p.attack_strength_scale(host, 0.5))
-        .unwrap_or(1.0)
+        .unwrap_or(0.0)
 }
 
 fn critical_ready(host: &dyn ClientHost) -> bool {
     let Some(player) = host.local_player() else { return false };
     let entity = player.entity();
-    !entity.on_ground(host).unwrap_or(true)
-        && !entity.is_sprinting(host).unwrap_or(true)
+    !entity.on_ground(host).unwrap_or(true) && critical_environment(host)
+}
+
+fn critical_environment(host: &dyn ClientHost) -> bool {
+    let Some(player) = host.local_player() else { return false };
+    let entity = player.entity();
+    !entity.is_sprinting(host).unwrap_or(true)
         && !entity.is_in_water(host).unwrap_or(true)
         && !entity.is_in_lava(host).unwrap_or(true)
         && !entity.is_passenger(host).unwrap_or(true)
@@ -1469,6 +1520,107 @@ fn attack(host: &mut dyn ClientHost, crit: bool) -> bool {
 impl Mod {
     fn tick_now(&self) -> u32 {
         self.tick.load(Relaxed)
+    }
+
+    fn pearl_chase(&self, host: &mut dyn ClientHost) -> bool {
+        let restore = self.pearl_restore.load(Relaxed);
+        if restore > 0 && self.tick_now().wrapping_sub(self.pearl_tick.load(Relaxed)) < 100 {
+            let _ = host.select_hotbar_slot((restore - 1) as u8);
+            self.pearl_restore.store(0, Relaxed);
+            return true;
+        }
+        if !on(host, "pearlchase") || !host.playing() || Self::menu_open(host)
+            || fc::active() || perspective::view().is_some() || host.observed_screen_id().is_some() { return false; }
+        if self.tick_now().wrapping_sub(self.pearl_tick.load(Relaxed)) < 100 { return false; }
+        let Some(target) = find_target(host, 24.0, true) else { return false };
+        if target.dist < 6.0 { return false; }
+        let Some(player) = host.local_player() else { return false };
+        let Some(camera) = host.camera() else { return false };
+        let Some(backend) = mod_api::backend_of(&*host) else { return false };
+        let Some(selected) = backend.player_selected_slot(player) else { return false };
+        let inventory = backend.player_inventory_slots(player).unwrap_or_default();
+        let Some((slot, _)) = inventory.iter().find(|(slot, stack)| *slot < 9 && stack.count() > 0
+            && stack_is(host, stack, None, "ender_pearl", "ender pearl", "жемчуг")) else { return false };
+        let slot = *slot as u8;
+        if selected != slot as usize {
+            if host.select_hotbar_slot(slot).is_ok() { self.pearl_restore.store(selected as u32 + 1, Relaxed); }
+            return true;
+        }
+        let horizontal = logic::horizontal_distance(camera.position, target.center);
+        let Some(pitch) = combat_helpers::pearl_pitch(horizontal, target.center[1] - camera.position[1]) else { return false };
+        let _ = host.set_local_rotation(logic::yaw_to(camera.position, target.center), pitch);
+        if host.click_mapping("key.use").is_ok() { self.pearl_tick.store(self.tick_now(), Relaxed); }
+        true
+    }
+
+    fn autototem(&self, host: &mut dyn ClientHost) -> bool {
+        if !on(host, "autototem") || !host.playing() || Self::menu_open(host)
+            || host.observed_screen_id().is_some() || self.tick_now().wrapping_sub(self.totem_tick.load(Relaxed)) < 5 { return false; }
+        let Some(player) = host.local_player() else { return false };
+        let Some(living) = host.living(player.entity()) else { return false };
+        if living.hand_item(host, Hand::Off).map(|stack| stack.count() > 0
+            && stack_is(host, &stack, None, "totem_of_undying", "totem", "тотем")).unwrap_or(false) { return false; }
+        let Some(backend) = mod_api::backend_of(&*host) else { return false };
+        let Some(menu) = backend.player_container_menu(player) else { return false };
+        // Inventory menu only: never interpret chest or workstation slot numbers as player slots.
+        if backend.menu_container_id(menu) != Some(0) || backend.menu_carried(menu).flatten().is_some() { return false; }
+        let slot = (9..45).find(|slot| backend.menu_slot(menu, *slot).flatten().map(|stack| stack.count() > 0
+            && stack_is(host, &stack, None, "totem_of_undying", "totem", "тотем")).unwrap_or(false));
+        let Some(slot) = slot else { return false };
+        self.totem_tick.store(self.tick_now(), Relaxed);
+        menu.click(host, &[mod_api::MenuClick::Swap { slot, with: mod_api::SwapWith::Offhand }])
+    }
+
+    fn draw_custom_sky(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
+        let Some(camera) = host.camera() else { return };
+        let origin = camera.position;
+        let mut quads = Vec::new();
+        for band in 0u32..8 {
+            let low = band as f64 / 8.0 * std::f64::consts::FRAC_PI_2;
+            let high = (band + 1) as f64 / 8.0 * std::f64::consts::FRAC_PI_2;
+            let point = |angle: f64, elevation: f64| [origin[0] + angle.cos()*elevation.cos()*180.0,
+                origin[1] + elevation.sin()*180.0, origin[2] + angle.sin()*elevation.cos()*180.0];
+            for sector in 0..32 {
+                let a = sector as f64 / 32.0 * std::f64::consts::TAU;
+                let b = (sector+1) as f64 / 32.0 * std::f64::consts::TAU;
+                let color = 0xff000000 | ((35-band*3) << 16) | ((28-band*2) << 8) | (82-band*7);
+                quads.push(WorldQuad::new([point(a,low),point(a,high),point(b,high),point(b,low)],color,WorldDepth::Tested));
+            }
+        }
+        let _ = draw.quads(&quads);
+        let mut stars = Vec::new();
+        for index in 0..96 {
+            let azimuth = index as f64 * 2.399963;
+            let elevation = 0.12 + ((index*37)%97) as f64 / 97.0 * 1.35;
+            let at = [origin[0]+azimuth.cos()*elevation.cos()*175.0,origin[1]+elevation.sin()*175.0,
+                origin[2]+azimuth.sin()*elevation.cos()*175.0];
+            stars.push(WorldLine::new(at,[at[0]+0.13,at[1]+0.13,at[2]],0xffeee5ff,1.5,WorldDepth::Tested));
+        }
+        let _ = draw.lines(&stars);
+    }
+
+    fn draw_arrows(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
+        let Some(player) = host.local_player() else { return };
+        let Some(level) = player.level(host) else { return };
+        let Some(camera) = host.camera() else { return };
+        let Some(backend) = mod_api::backend_of(host) else { return };
+        let origin = camera.position;
+        let mut lines = Vec::new();
+        for entity in level.entities_in(host, origin.map(|n| n-64.0),origin.map(|n| n+64.0)).unwrap_or_default().into_iter().take(512) {
+            let Some(kind) = entity.kind(host) else { continue };
+            if !matches!(kind.id(host).as_str(), "minecraft:arrow" | "minecraft:spectral_arrow") { continue; }
+            let (Some(at),Some(velocity)) = (entity.position(host),backend.entity_velocity(entity)) else { continue };
+            let speed = velocity.iter().map(|n| n*n).sum::<f64>().sqrt();
+            if speed < 0.02 { continue; }
+            let direction = velocity.map(|n| n/speed);
+            let end = std::array::from_fn(|i| at[i]+direction[i]*3.0);
+            lines.push(WorldLine::new(at,end,WARN,2.0,WorldDepth::Tested));
+            let side = [-direction[2],0.0,direction[0]];
+            for sign in [-1.0,1.0] {
+                lines.push(WorldLine::new(end,std::array::from_fn(|i| end[i]-direction[i]*0.55+side[i]*0.25*sign),WARN,2.0,WorldDepth::Tested));
+            }
+        }
+        let _ = draw.lines(&lines);
     }
 
     fn set_menu(&self, open: bool) {
@@ -1599,16 +1751,24 @@ impl Mod {
         }
     }
 
-    /// Vertical motion of the eye: the server sees the same fall, so the hit
-    /// counts as a real critical.
+    /// Track feet rather than camera bob, perspective or crouch height.
     fn track_motion(&self, host: &dyn ClientHost) {
-        let Some(camera) = host.camera() else { return };
-        let y = camera.position[1] as f32;
+        let Some(player) = host.local_player() else {
+            self.fall_ticks.store(0, Relaxed);
+            return;
+        };
+        let Some(position) = player.entity().position(host) else {
+            self.fall_ticks.store(0, Relaxed);
+            return;
+        };
+        let y = position[1] as f32;
         let py = f32::from_bits(self.prev_y.load(Relaxed));
         let dy = y - py;
         self.last_dy
             .store(dy.clamp(-4.0, 4.0).to_bits(), Relaxed);
-        if dy < -0.02 && dy > -1.5 {
+        if player.entity().on_ground(host).unwrap_or(true) {
+            self.fall_ticks.store(0, Relaxed);
+        } else if dy < -0.02 && dy > -1.5 {
             self.fall_ticks.fetch_add(1, Relaxed);
         } else if dy.abs() > 0.001 || self.fall_ticks.load(Relaxed) > 3 {
             if dy >= 0.0 {
@@ -1912,7 +2072,7 @@ impl Mod {
         }
     }
 
-    /// Killaura + criticals: aim and hit on the attack cooldown only.
+    /// Fully charged criticals: real descent in V1, outgoing movement in V2.
     fn combat(&self, host: &mut dyn ClientHost) {
         if on(host, "automine") || on(host, "housebuilder") || on(host, "scaffold") || fc::active() || perspective::view().is_some() || host.observed_screen_id().is_some() || !host.playing() {
             return;
@@ -1938,7 +2098,7 @@ impl Mod {
         let v2 = on_mut(host, "killaura_v2");
         let ka = on_mut(host, "killaura") || v2;
         let packetcrit = false;
-        let crits = ka || on_mut(host, "criticals");
+        let crits = !ka && on_mut(host, "criticals");
         let ka_range = f64_of(host, "ka_range", 4.2).clamp(2.5, 6.0);
         let crit_range = reach;
         let interval = 1;
@@ -1952,7 +2112,7 @@ impl Mod {
         } else {
             return;
         };
-        let target = find_target(host, scan.max(3.0), ka);
+        let target = find_target(host, scan.min(reach), ka);
         let Some(target) = target else {
             self.crit_armed.store(0, Relaxed);
             self.packet_pending.store(0, Relaxed);
@@ -1979,7 +2139,7 @@ impl Mod {
             && let Some(camera) = host.camera()
         {
             let speed = 40.0;
-            let aim = (logic::yaw_to(camera.position, target.center), logic::pitch_to(camera.position, target.center));
+            let aim = (logic::yaw_to(camera.position, target.aim), logic::pitch_to(camera.position, target.aim));
             let mode = 1;
             let (yaw, pitch) = match mode {
                 0 => aim,
@@ -1996,13 +2156,13 @@ impl Mod {
         let ready = charge >= 1.0;
         let facing = match host.camera() {
             Some(camera) => {
-                let aim = (logic::yaw_to(camera.position, target.center), logic::pitch_to(camera.position, target.center));
+                let aim = (logic::yaw_to(camera.position, target.aim), logic::pitch_to(camera.position, target.aim));
                 logic::angle_between((camera.yaw, camera.pitch), aim)
             }
             None => 0.0,
         };
         let aimed = facing < if host.setting_choice("ka_rot").unwrap_or(1) == 2 { 30.0 } else { 22.0 };
-        let use_crit = crits;
+        let use_crit = crits || (ka && !v2);
         let deadline = self.crit_deadline.load(Relaxed);
 
         // The click waits for the swing to recharge instead of being wasted.
@@ -2028,7 +2188,11 @@ impl Mod {
                 }
             } else if standing
                 && !v2
-                && ready
+                // A normal jump begins descending about seven ticks later.
+                && host.local_player().and_then(|p| p.attack_strength_scale(host, 7.0)).unwrap_or(0.0) >= 1.0
+                && aimed
+                && critical_environment(host)
+                && self.jump_release.load(Relaxed) == 0
                 && (pending || (!armed && !packetcrit))
                 && now - self.last_attack.load(Relaxed) >= crit_interval
             {
@@ -2036,7 +2200,8 @@ impl Mod {
                 self.crit_armed.store(1, Relaxed);
                 self.crit_deadline.store(now + 16, Relaxed);
             }
-        } else if ka && ready && aimed && now - self.last_attack.load(Relaxed) >= interval {
+        } else if ka && ready && aimed && critical_environment(host)
+            && now.wrapping_sub(self.last_attack.load(Relaxed)) >= interval {
             if self.try_hit(host, &target, false) {
                 self.last_attack.store(now, Relaxed);
                 self.hit_flash.store(5, Relaxed);
@@ -2332,8 +2497,8 @@ impl Mod {
         };
         let Some(camera) = host.camera() else { return };
         let aim = (
-            logic::yaw_to(camera.position, target.center),
-            logic::pitch_to(camera.position, target.center),
+            logic::yaw_to(camera.position, target.aim),
+            logic::pitch_to(camera.position, target.aim),
         );
         let speed: f32 = 40.0;
         let spin = false;
@@ -2446,6 +2611,8 @@ impl Hooks for Mod {
         PK_END_ROD.get_or_init(|| r.particle_key("minecraft:end_rod"));
         PK_DUST.get_or_init(|| r.particle_key("minecraft:dust"));
         WIND_ITEM.get_or_init(|| r.item_key("minecraft:wind_charge"));
+        SWORD_ITEMS.get_or_init(|| ["wooden", "stone", "iron", "golden", "diamond", "netherite"]
+            .iter().map(|material| r.item_key(&format!("minecraft:{material}_sword"))).collect());
 
         // Make air (and a few passable states) a ladder for our own player.
         for id in [
@@ -2483,6 +2650,12 @@ impl Hooks for Mod {
         }
 
         let specs = [
+            SettingSpec::toggle("autototem", "Автототем", false),
+            SettingSpec::toggle("ka_autojump", "Килаура: автопрыжок", false),
+            SettingSpec::toggle("ka_animals", "Килаура: животные", true),
+            SettingSpec::toggle("pearlchase", "Перл за целью", false),
+            SettingSpec::toggle("arrowdirection", "Направление стрел", false),
+            SettingSpec::toggle("customsky", "Космическое небо", false),
             SettingSpec::toggle("killaura", "Килаура", false),
             SettingSpec::toggle("killaura_v2", "Килаура V2 (без прыжка)", false),
             SettingSpec::toggle("automine", "Автодобыча алмазов", false),
@@ -2542,6 +2715,8 @@ impl Hooks for Mod {
             SettingSpec::toggle("lowfire", "Низкий огонь", false),
             SettingSpec::toggle("clearwater", "Прозрачная вода", false),
             SettingSpec::toggle("armorhud", "Снаряжение", false),
+            SettingSpec::toggle("chestfinder", "Поиск сундуков", false),
+            SettingSpec::range("chest_radius", "Радиус сундуков", 16.0, 1000.0, 1.0, 1000.0),
             SettingSpec::toggle("cosmetics", "Плащ и крылья", false),
             SettingSpec::choice("cosmetic_style", "Стиль косметики", ["ПЛАЩ", "КРЫЛЬЯ", "НИМБ"], 0),
             SettingSpec::choice("trail_style", "Стиль следа", ["ТОЧКИ", "ЛИНИЯ"], 0),
@@ -2635,6 +2810,8 @@ impl Hooks for Mod {
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         let tick = self.tick.fetch_add(1, Relaxed).wrapping_add(1);
+        self.storage.lock().unwrap_or_else(|p| p.into_inner()).tick(host,
+            on(host, "chestfinder"), f64_of(host, "chest_radius", 1000.0).clamp(16.0,1000.0), tick);
         if tick % 20 == 1 {
             self.ping.store(host.client_session().client_latency().filter(|latency| *latency > 0).unwrap_or(u32::MAX), Relaxed);
         }
@@ -2681,65 +2858,6 @@ impl Hooks for Mod {
                     p[2] - look[2] * back,
                 ];
                 let _ = host.add_particle(&ParticleOptions::simple(*key), at, [0.0, 0.02, 0.0]);
-            }
-        }
-
-        // Cosmetics: a particle cape, wings or halo around the local player.
-        if on(host, "cosmetics")
-            && self.tick.load(Relaxed) % 2 == 0
-            && let Some(player) = host.local_player()
-            && let Some(position) = player.entity().position(host)
-            && let Some(key) = PK_END_ROD.get()
-        {
-            let yaw = player.entity().rotation(host).map(|angles| angles[0]).unwrap_or(0.0);
-            let look = logic::look_vector(yaw, 0.0);
-            let right = [look[2], 0.0, -look[0]];
-            let p = [position[0], position[1] + 1.62, position[2]];
-            let now = self.tick.load(Relaxed) as f64;
-            match host.setting_choice("cosmetic_style").unwrap_or(0) {
-                // Wings: two arcs spreading behind the shoulders.
-                1 => {
-                    for side in [-1.0f64, 1.0] {
-                        for i in 0..3 {
-                            let t = i as f64 / 2.0;
-                            let sway = (now * 0.25 + i as f64).sin() * 0.06;
-                            let at = [
-                                p[0] - look[0] * (0.22 + t * 0.1)
-                                    + right[0] * side * (0.22 + t * 0.42),
-                                p[1] - 1.0 - t * 0.3 + sway,
-                                p[2] - look[2] * (0.22 + t * 0.1)
-                                    + right[2] * side * (0.22 + t * 0.42),
-                            ];
-                            let _ = host.add_particle(
-                                &ParticleOptions::simple(*key),
-                                at,
-                                [0.0, -0.015, 0.0],
-                            );
-                        }
-                    }
-                }
-                // Halo: a slow ring above the head.
-                2 => {
-                    for i in 0..6 {
-                        let a = i as f64 / 6.0 * std::f64::consts::TAU + now * 0.12;
-                        let at = [p[0] + a.cos() * 0.34, p[1] + 0.45, p[2] + a.sin() * 0.34];
-                        let _ =
-                            host.add_particle(&ParticleOptions::simple(*key), at, [0.0, 0.01, 0.0]);
-                    }
-                }
-                // Cape: a sheet hanging off the back.
-                _ => {
-                    for i in 0..4 {
-                        let t = i as f64 / 3.0;
-                        let at = [
-                            p[0] - look[0] * (0.28 + t * 0.14),
-                            p[1] - 0.85 - t * 0.85,
-                            p[2] - look[2] * (0.28 + t * 0.14),
-                        ];
-                        let _ =
-                            host.add_particle(&ParticleOptions::simple(*key), at, [0.0, -0.03, 0.0]);
-                    }
-                }
             }
         }
 
@@ -2909,10 +3027,13 @@ impl Hooks for Mod {
             }
         }
 
-        self.combat(host);
+        if !self.autototem(host) && !self.pearl_chase(host) { self.combat(host); }
     }
 
     fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
+        if event.stage == RenderLevelStage::AfterSky && on(host, "customsky") {
+            self.draw_custom_sky(host, &mut *event.draw);
+        }
         if event.stage == RenderLevelStage::AfterLevel {
             self.draw_world(host, &mut *event.draw);
         }
@@ -2920,6 +3041,18 @@ impl Hooks for Mod {
 
     fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
         self.draw_hand(host, event)
+    }
+
+    fn client_chunk_load(&self, _: &mut dyn ClientHost, event: &mut mod_api::ClientChunkLoadEvent<'_>) {
+        self.storage.lock().unwrap_or_else(|p| p.into_inner()).loaded.insert(event.chunk);
+    }
+
+    fn client_chunk_unload(&self, _: &mut dyn ClientHost, event: &mut mod_api::ClientChunkUnloadEvent<'_>) {
+        self.storage.lock().unwrap_or_else(|p| p.into_inner()).loaded.remove(&event.chunk);
+    }
+
+    fn client_level_unload(&self, _: &mut dyn ClientHost, _: &mut mod_api::ClientLevelUnloadEvent<'_>) {
+        self.storage.lock().unwrap_or_else(|p| p.into_inner()).reset();
     }
 
     /// Packet criticals: hold the player's own attack packet back, jump, and
@@ -3208,7 +3341,11 @@ impl Hooks for Mod {
             self.watch_targets(host, event.targets);
             return Flow::Continue;
         }
-        if (ka || crits || hvh) && (strength(host) < 1.0 || !self.falling() || !critical_ready(host)) {
+        if (ka || crits || hvh) && strength(host) < 1.0 {
+            return Flow::Cancel;
+        }
+        let v2 = on(host, "killaura_v2");
+        if ((ka && !v2) || (crits && !ka) || hvh) && (!self.falling() || !critical_ready(host)) {
             return Flow::Cancel;
         }
         let target = {
@@ -3239,6 +3376,26 @@ impl Hooks for Mod {
         } else {
             return Flow::Cancel;
         }
+        // V2 must prepare movement in this callback, immediately before the
+        // vanilla attack is emitted, rather than before a queued attack click.
+        if v2 {
+            if !critical_environment(host) { return Flow::Cancel; }
+            if !self.falling() || !critical_ready(host) {
+                let Some(player) = host.local_player() else { return Flow::Cancel };
+                let Some(position) = player.entity().position(host) else { return Flow::Cancel };
+                if !player.entity().on_ground(host).unwrap_or(false) { return Flow::Cancel; }
+                // Do not send a fabricated rise through a ceiling.
+                let head = [position[0].floor() as i32, (position[1] + 1.81).floor() as i32,
+                    position[2].floor() as i32];
+                if !host.block_collision(head).is_empty() { return Flow::Cancel; }
+                for offset in combat_helpers::PACKET_CRIT_OFFSETS {
+                    let body = combat_helpers::position_packet(position, offset);
+                    let packet = mod_api::ServerboundPlayPacket::new(
+                        mod_api::Identifier::parse("minecraft:move_player_pos").expect("packet identifier"), body);
+                    if host.send_packet(packet).is_err() { return Flow::Cancel; }
+                }
+            }
+        }
         // Packet criticals: the player's own click is held back, the client
         // hops and re-issues the hit at the fall apex, so the server scores a
         // real critical without any invented position packets.
@@ -3267,6 +3424,7 @@ impl Hooks for Mod {
                 return Flow::Cancel;
             }
         }
+        if ka { event.targets.clear(); }
         if !event.targets.contains(&target.entity) && event.targets.len() < 4 {
             event.targets.push(target.entity);
         }
@@ -3314,6 +3472,7 @@ impl Hooks for Mod {
         let mod_api::text::TextContent::Literal(username) = &event.username.content else {
             return;
         };
+
         let Some(display_name) = nickname::display_alias(username, base, context.setting(ID, "nick_style").and_then(|value| value.parse::<u32>().ok()).unwrap_or(0)) else {
             return;
         };
@@ -3805,7 +3964,7 @@ impl Mod {
             }
             let Some(aabb) = e.bounding_box(host) else { continue };
             let b = Aabb::from_corners(aabb[0], aabb[1]);
-            if b.max[1] - b.min[1] < 0.5 {
+        if b.max[1] - b.min[1] < 0.1 {
                 continue;
             }
             let center = b.center();
@@ -3996,6 +4155,20 @@ impl Mod {
     }
 
     fn draw_hud(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext) {
+        if on(host,"chestfinder") {
+            let state=self.storage.lock().unwrap_or_else(|p|p.into_inner());
+            let [width,_]=batch.size();
+            let text=if let Some(p)=state.target {
+                let status=if state.remembered { "память" } else { "обнаружен" };
+                format!("Сундук {} / {} / {} · {status}",p[0],p[1],p[2])
+            } else { "Поиск сундуков · сканирование доступных чанков".to_owned() };
+            let detail=if state.route.is_empty() { "Путь пока недоступен" } else { "Синий путь: ближайший доступный участок" };
+            let card_width=(batch.text_width(&text)+24.0).min((width-16.0).max(1.0));
+            let x=(width-card_width)*0.5;
+            glass(batch,[x,32.0,card_width,35.0],6.0,0xe009172d,0x66549fff);
+            menu::text_fit(batch,&text,[x+10.0,39.0],card_width-20.0,0xff8bceff);
+            menu::text_fit(batch,detail,[x+10.0,52.0],card_width-20.0,TXT2);
+        }
         let [w, h] = batch.size();
         let accent = acc(host);
 
@@ -4393,8 +4566,8 @@ impl Mod {
         let Some(stack) = event.render.stack else {
             return Flow::Continue;
         };
-        let hover = host.hover_name(stack);
-        if !hover.contains("Sword") && !hover.contains("меч") && !hover.contains("топор") {
+        let hover = host.hover_name(stack).to_lowercase();
+        if !SWORD_ITEMS.get().is_some_and(|keys| keys.contains(&stack.item())) && !hover.contains("sword") && !hover.contains("меч") {
             return Flow::Continue;
         }
         let style = host.setting_choice("sword_style").unwrap_or(0);
@@ -4422,25 +4595,30 @@ impl Mod {
         let arc = (swing * std::f32::consts::PI).sin();
         let d = &mut *event.draw;
         d.push();
-        d.translate([0.03 - arc * 0.10, -0.32 + arc * 0.04, -0.52 - arc * 0.10]);
+        d.translate([0.36 - arc * 0.18, -0.48 + arc * 0.08, -0.78 - arc * 0.14]);
+        d.scale([0.72; 3]);
         d.rotate_about([0.0, 0.0, 1.0], -16.0 + swing * 42.0, [0.0; 3]);
         d.rotate_about([0.0, 1.0, 0.0], 10.0, [0.0; 3]);
         let blade_faces = [Some(CubeFace::new(blade)); 6];
         let guard_faces = [Some(CubeFace::new(guard)); 6];
         let grip_faces = [Some(CubeFace::new(grip)); 6];
         // Blade with a short tapered tip.
-        d.cube([-0.5, 3.4, -0.4], [0.5, 14.2, 0.4], blade_faces, tint);
-        d.cube([-0.9, 14.2, -0.4], [0.9, 15.2, 0.4], blade_faces, tint);
-        d.cube([-0.2, 15.2, -0.2], [0.2, 16.0, 0.2], blade_faces, tint);
+        let rendered = d.cube([-0.7, 3.4, -0.3], [0.7, 13.4, 0.3], blade_faces, tint);
+        d.cube([-0.45, 13.4, -0.25], [0.45, 14.8, 0.25], blade_faces, tint);
+        d.cube([-0.2, 14.8, -0.2], [0.2, 15.8, 0.2], blade_faces, tint);
+        d.cube([-0.16, 4.0, -0.34], [0.16, 13.3, -0.30], guard_faces, 0xffffff);
         // Guard and grip.
         d.cube([-2.6, 2.4, -0.9], [2.6, 3.4, 0.9], guard_faces, 0xffffff);
         d.cube([-0.5, -1.0, -0.5], [0.5, 2.4, 0.5], grip_faces, 0xffffff);
         d.cube([-0.9, -1.9, -0.9], [0.9, -1.0, 0.9], guard_faces, 0xffffff);
         d.pop();
-        Flow::Cancel
+        if rendered { Flow::Cancel } else { Flow::Continue }
     }
 
     fn draw_world(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
+        self.draw_cosmetics(host, draw);
+        self.draw_storage(host, draw);
+        if on(host, "arrowdirection") { self.draw_arrows(host, draw); }
         let accent = acc(host);
         let now = self.tick_now();
 
@@ -4588,7 +4766,7 @@ impl Mod {
         let sel = (self.sel.load(Relaxed) as usize) % list.len();
         let module = &list[sel];
 
-        glass(batch, [l.x, l.y, l.w, l.h], RADIUS, GLASS1, LINE2);
+        renderer::panel(batch, [l.x, l.y, l.w, l.h], accent);
         batch.fill_gradient([l.x + 1.0, l.y + 1.0, l.w - 2.0, 32.0], accent_glow(accent, 0x24), 0x0010141e);
         fill_round(batch, [l.x + PAD, l.body_y, l.rail_w, l.body_h], 5.0, 0x48141c2a);
         fill_round(batch, [l.rx, l.body_y, l.right_w, l.body_h], 6.0, 0x651a2333);
@@ -4596,7 +4774,7 @@ impl Mod {
         // Header.
         tracked(batch, l.x + PAD + 3.0, l.y + 13.0, "CHAPEZ", TXT, 1.0);
         let tx = l.x + PAD + tracked_w(batch, "CHAPEZ", 1.0) + 5.0;
-        batch.text("ВИЗУАЛ", [tx + 3.0, l.y + 13.0], accent, false);
+        batch.text("AURORA", [tx + 3.0, l.y + 13.0], accent, false);
         if l.w > 430.0 { batch.text("HORIZON 26.3 / v3.0", [l.x + l.w - 195.0, l.y + 14.0], TXT2, false); }
         for i in 0..3 {
             let r = accent_rect(l, i);
@@ -4640,6 +4818,13 @@ impl Mod {
             batch.text("ALT / ESC", [l.x + PAD + 8.0, hint_y], TXT3, false);
             batch.text("Закрыть меню", [l.x + PAD + 8.0, hint_y + 12.0], TXT2, false);
             batch.text("Прокрутка колёсиком", [l.x + PAD + 8.0, hint_y + 32.0], TXT3, false);
+            if hint_y + 78.0 < l.body_y + l.body_h {
+                let enabled=list.iter().filter(|m|self.module_on(host,m.key)).count();
+                let card=[l.x+PAD+5.0,hint_y+50.0,l.rail_w-10.0,25.0];
+                fill_round(batch,card,4.0,accent_glow(accent,0x14));
+                menu::text_fit(batch,&format!("Активно: {enabled} / {}",list.len()),
+                    [card[0]+6.0,card[1]+9.0],card[2]-12.0,accent);
+            }
         }
 
         // Module list + divider.
@@ -4655,8 +4840,10 @@ impl Mod {
             let r = row_rect(l, i - start);
             let selected = i == sel;
             let hover = point_in(r, mouse);
+            fill_round(batch,r,4.0,0x261c2b40);
             if selected {
-                fill_round(batch, r, 4.0, accent_glow(accent, 0x1e));
+                fill_round(batch, r, 4.0, accent_glow(accent, 0x2c));
+                round_outline(batch,r,4.0,accent_glow(accent,0x45));
                 batch.fill([r[0], r[1] + 3.0, 2.0, r[3] - 6.0], accent);
             } else if hover {
                 fill_round(batch, r, 4.0, 0x0bffffff);

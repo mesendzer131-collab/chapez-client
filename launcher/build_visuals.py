@@ -16,12 +16,15 @@ OUTPUT = Path(r"C:\altbuild\out")
 
 def main():
     OUTPUT.mkdir(exist_ok=True)
-    for source in (ROOT / "src").rglob("*.rs"):
-        target = STAGE / source.relative_to(ROOT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-    for name in ("Cargo.toml", "horizon-mod.toml"):
-        shutil.copy2(ROOT / name, STAGE / name)
+    # --stage builds the edited altbuild sources without replacing them with
+    # the separate development checkout.
+    if "--stage" not in sys.argv:
+        for source in (ROOT / "src").rglob("*.rs"):
+            target = STAGE / source.relative_to(ROOT)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        for name in ("Cargo.toml", "horizon-mod.toml"):
+            shutil.copy2(ROOT / name, STAGE / name)
     env = os.environ.copy()
     env["PATH"] = os.pathsep.join((str(TOOLCHAIN / "bin"), str(TOOLCHAIN / "mingw64/bin"), env["PATH"]))
     args = [str(TOOLCHAIN / "bin/rustc.exe"), "--edition", "2024",
