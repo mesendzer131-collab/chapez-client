@@ -1,0 +1,72 @@
+# Chapez Visuals for Horizon 26.3
+
+The native mod keeps version 3.0.0 to match the installed Horizon camera patch.
+
+## Controls
+
+- Left Alt: open or close the settings menu; Escape closes it.
+- Tab / Shift+Tab: next / previous category.
+- Up / Down: select a module; Enter or Space toggles it.
+- Page Up / Page Down: select a setting; Left / Right adjusts it.
+- Mouse wheel: scroll the module list or the settings panel under the pointer.
+- Z: hold for smooth zoom when enabled.
+- F6: hold for Freelook when enabled; release to restore the previous camera.
+- Configs: select a preset or slot, then use the explicit APPLY, LOAD or SAVE button.
+- R: toggle Scaffold in Movement. Hold solid building blocks; Auto Walk advances
+  while confirmed blocks support the next step. Placement rate: 1–20 requests/sec.
+- Misc → House Builder: builds a 5x5 shelter around the starting position, with
+  three blocks of interior height, a roof and an open doorway facing your initial
+  direction. It suppresses walking and sends block placement packets without
+  turning the camera. Hold building blocks (up to 96 for an empty site), and
+  toggle off/on to restart the plan. External forces can still move the player.
+  Both builders use normal reach, inventory and server permissions; rejected
+  placements retry after one second. Existing nonreplaceable blocks are preserved.
+
+## Changes
+
+- Seven categories: Combat, Movement, Visuals, HUD, Cosmetics, Misc and Configs.
+- Separate scrolling lists, readable choices, animated switches, descriptions and a live crosshair preview.
+- Crosshair shape, RGB, opacity, outline, center dot, line thickness and movement spread.
+- Block overlay color, line thickness and translucent fill.
+- Extra hit particles: crit, enchanted hit or colored dust, with quantity and dust size controls.
+- FPS, server-reported ping, coordinates and compass direction in a compact HUD card.
+- CPS uses a moving one-second window for each physical mouse button.
+- Equipment HUD shows item icons, remaining durability and optional held items.
+- Potion timers show minutes and seconds, including infinite effects.
+- GUI blur uses the game's configured menu blur radius.
+- Scoreboard sidebar can be hidden.
+- Clear Water removes the underwater overlay and water fog; Clear Lava removes lava fog.
+- Freelook follows the player and checks camera obstruction.
+- Nick Switcher changes the local player's display name in name tags, chat and the player list; it does not alter the actual offline profile or saved-world identity.
+- Trails and particle cosmetics follow the player rather than the third-person camera.
+- Kill effects require a reported death; unloading a target no longer triggers a false kill effect.
+- New visual settings persist in slots. Read/write errors are reported. Reset keeps saved slots.
+- Broken source fragments were repaired; the native camera patch's imported symbol is checked during builds.
+
+## Limits
+
+Removing fog does not implement Fullbright: it does not change the lightmap.
+The installed SDK does not expose the required vanilla overrides for full 1.7 animations,
+Motion Blur, vanilla No Hurt Cam, item/enchantment glint, dropped-item physics,
+vanilla hurt tint, a client clock/weather override or replacement sky textures.
+Scoreboard styling is limited to hiding the entire sidebar.
+Capes, wings and halo remain local particle cosmetics, not textured player models.
+Trails apply to the local player; arrow trails are not included.
+Hit effects follow health updates after a local attack; attribution cannot be guaranteed
+when several players damage the same entity simultaneously.
+Offline ping may be unknown and is shown as `-- ms`.
+
+## Build and launch
+
+Run `python C:\altbuild\build_visuals.py` to sync sources and build with Horizon's Rust 1.99.1.
+Run `python C:\altbuild\verify_visuals.py` for the pure Rust tests.
+Run `python C:\altbuild\deploy_visuals.py` with Horizon closed to install the DLL and update
+only its library SHA256. Deployment creates a backup under `C:\altbuild\backups`.
+
+`C:\altbuild\chapez.cmd` opens a launch menu for the title screen, an offline nickname,
+or a test world. `C:\altbuild\main-menu.cmd` starts the title screen as `timur`.
+`C:\altbuild\nick-switcher.cmd` prompts for a validated offline player name.
+All use the installed native libraries and prepared resources. The separate ASCII
+game folder is `C:\altbuild\offline-game`; the test world is `ChapezVisualsTest`.
+The runtime keeps native library hashes and starts without an account session;
+offline servers and LAN are available.

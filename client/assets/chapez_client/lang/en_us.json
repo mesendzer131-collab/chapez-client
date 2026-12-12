@@ -1,0 +1,23 @@
+{
+  "key.chapez.freecam": "Toggle Chapez freecam",
+  "key.chapez.killaura": "Toggle Chapez killaura",
+  "key.chapez.esp": "Toggle Chapez ESP",
+  "key.chapez.autosprint": "Toggle Chapez autosprint",
+  "key.chapez.menu": "Open Chapez menu",
+  "chapez.setting.noclip": "Freecam: through walls",
+  "chapez.setting.speed": "Freecam speed (blocks per tick)",
+  "chapez.setting.ka_range": "Killaura reach (blocks)",
+  "chapez.setting.ka_cps": "Killaura clicks per second",
+  "chapez.setting.esp_range": "ESP range (blocks)",
+  "chapez.setting.crit_range": "Criticals auto-jump range (blocks)",
+  "key.chapez.criticals": "Toggle Chapez criticals",
+  "key.chapez.hvh": "Toggle Chapez HvH orbit",
+  "chapez.setting.hvh_range": "HvH reach (blocks)",
+  "chapez.setting.hvh_radius": "HvH orbit radius (blocks)",
+  "chapez.setting.hvh_speed": "HvH camera spin (degrees per tick)",
+  "chapez.setting.hvh_cps": "HvH clicks per second",
+  "chapez.setting.hitbox_range": "Hitbox reach (blocks)",
+  "chapez.setting.hs_volume": "Hit sound volume",
+  "chapez.setting.hs_pitch": "Hit sound pitch",
+  "chapez.setting.ka_speed": "Killaura aim speed"
+}

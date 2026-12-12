@@ -1,0 +1,23 @@
+{
+  "key.chapez.freecam": "Переключить фрикам Chapez",
+  "key.chapez.killaura": "Переключить килауру Chapez",
+  "key.chapez.esp": "Переключить ESP Chapez",
+  "key.chapez.autosprint": "Переключить автоспринт Chapez",
+  "key.chapez.menu": "Меню Chapez",
+  "chapez.setting.noclip": "Фрикам: сквозь стены",
+  "chapez.setting.speed": "Скорость фрикама (блоков в тик)",
+  "chapez.setting.ka_range": "Дальность килауры (блоки)",
+  "chapez.setting.ka_cps": "Килаура: кликов в секунду",
+  "chapez.setting.esp_range": "Дальность ESP (блоки)",
+  "chapez.setting.crit_range": "Криты: дистанция автопрыжка (блоки)",
+  "key.chapez.criticals": "\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043a\u0440\u0438\u0442\u044b Chapez",
+  "key.chapez.hvh": "\u041f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0438\u0442\u044c HvH \u0440\u0435\u0436\u0438\u043c Chapez",
+  "chapez.setting.hvh_range": "\u0414\u0430\u043b\u044c\u043d\u043e\u0441\u0442\u044c HvH (\u0431\u043b\u043e\u043a\u0438)",
+  "chapez.setting.hvh_radius": "\u0420\u0430\u0434\u0438\u0443\u0441 \u043e\u0440\u0431\u0438\u0442\u044b HvH (\u0431\u043b\u043e\u043a\u0438)",
+  "chapez.setting.hvh_speed": "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u0432\u0440\u0430\u0449\u0435\u043d\u0438\u044f \u043a\u0430\u043c\u0435\u0440\u044b",
+  "chapez.setting.hvh_cps": "\u0423\u0434\u0430\u0440\u043e\u0432 \u0432 \u0441\u0435\u043a\u0443\u043d\u0434\u0443 (HvH)",
+  "chapez.setting.hitbox_range": "\u0425\u0438\u0442\u0431\u043e\u043a\u0441 (\u0431\u043b\u043e\u043a\u0438)",
+  "chapez.setting.hs_volume": "\u0413\u0440\u043e\u043c\u043a\u043e\u0441\u0442\u044c \u0443\u0434\u0430\u0440\u0430",
+  "chapez.setting.hs_pitch": "\u0422\u043e\u043d \u0443\u0434\u0430\u0440\u0430",
+  "chapez.setting.ka_speed": "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c \u043d\u0430\u0432\u0435\u0434\u0435\u043d\u0438\u044f"
+}

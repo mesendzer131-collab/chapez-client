@@ -1,0 +1,17 @@
+CHAPEZ LAUNCHER
+
+Open "Chapez Launcher.exe", enter your nickname and click Play.
+Nickname: 1-16 English letters, digits or underscores.
+Enter also starts the game. Your last successful nickname is saved.
+
+The launcher uses the existing Chapez installation in C:\altbuild.
+Python is bundled in the EXE; the game files must remain installed.
+Close the running game before launching another instance.
+Prepared mod updates are installed automatically with a backup.
+
+Source: chapez_launcher.py
+Rebuild: python C:\altbuild\build_launcher.py
+Startup error details: C:\altbuild\launcher-error.log
+
+The launcher has a dark theme with a mint accent, a nickname field,
+an Enter shortcut, launch status and a game-folder link.

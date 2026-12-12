@@ -1,0 +1,19 @@
+Chapez All-in-One.exe
+
+Send this one EXE to a friend using Windows x64.
+It includes the launcher, Horizon client, Chapez mod and prepared resources.
+Python, Java and the original C:\altbuild folder are not needed to launch it.
+
+On first Play the embedded files are unpacked into:
+%LOCALAPPDATA%\Chapez
+Allow several minutes for the first startup and at least 3 GB of free disk space.
+Later starts reuse the installed files. Keep the EXE for launching the game.
+Worlds and settings are stored separately and survive repacking/updating the EXE.
+
+Enter a nickname (1-16 English letters, digits or _) and press Play.
+The graphics driver must support the Horizon client's Vulkan requirements.
+Offline servers accept the nickname; authenticated servers require an account.
+No personal saves, account sessions, server list or logs are included.
+
+Errors: %LOCALAPPDATA%\Chapez\launcher-error.log
+Game logs: %LOCALAPPDATA%\Chapez\game\launcher.log
