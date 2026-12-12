@@ -13,7 +13,7 @@ def main():
     OUTPUT.mkdir(exist_ok=True)
     env = os.environ.copy()
     env["PATH"] = os.pathsep.join((str(TOOLCHAIN / "bin"), str(TOOLCHAIN / "mingw64/bin"), env["PATH"]))
-    for name in ("building", "visuals", "nickname", "perspective", "freecam", "logic"):
+    for name in ("building", "visuals", "nickname", "perspective", "freecam", "logic", "mining"):
         binary = OUTPUT / f"{name}_tests.exe"
         built = subprocess.run([str(TOOLCHAIN / "bin/rustc.exe"), "--edition", "2024",
                                 "--test", str(ROOT / "src" / f"{name}.rs"),

@@ -5,6 +5,7 @@ mod menu;
 mod nickname;
 mod perspective;
 mod visuals;
+mod mining;
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -50,7 +51,6 @@ const TOGGLE_SPEED: &str = "toggle_speed";
 const TOGGLE_ESP3D: &str = "toggle_esp3d";
 const TOGGLE_SWORD: &str = "toggle_sword";
 const TOGGLE_VISUAL: &str = "toggle_visualfx";
-const TOGGLE_PACKET: &str = "toggle_packetcrit";
 const TOGGLE_SCAFFOLD: &str = "toggle_scaffold";
 const TOGGLE_FULLRANGE: &str = "toggle_fullrange";
 const TOGGLE_MACE: &str = "toggle_mace";
@@ -176,10 +176,19 @@ struct HitWatch {
     health: f32,
     since: u32,
     pending: bool,
+    critical: bool,
+}
+
+struct DamageLabel {
+    at: [f64; 3],
+    since: u32,
+    hearts: f32,
+    critical: bool,
 }
 
 #[derive(Default)]
 struct Mod {
+    mining: Mutex<mining::Miner>,
     // Frame / timing.
     frame_count: AtomicU32,
     fps: AtomicU32,
@@ -237,6 +246,7 @@ struct Mod {
     hl_y: AtomicI32,
     hl_z: AtomicI32,
     hit_watch: Mutex<Vec<HitWatch>>,
+    damage_labels: Mutex<Vec<DamageLabel>>,
     visual_position: Mutex<Option<[f64; 3]>>,
     visual_moving: AtomicBool,
 }
@@ -249,84 +259,87 @@ struct ModDef {
     hint: &'static str,
 }
 
-const CATS: [&str; 7] = ["COMBAT", "MOVEMENT", "VISUALS", "HUD", "COSMETICS", "MISC", "CONFIGS"];
+const CATS: [&str; 7] = ["БОЙ", "ДВИЖЕНИЕ", "ВИЗУАЛ", "ИНТЕРФЕЙС", "КОСМЕТИКА", "ПРОЧЕЕ", "ПРОФИЛИ"];
 const CONFIG_CAT: u32 = 6;
 
 static COMBAT_MODS: [ModDef; 7] = [
-    ModDef { key: "killaura", label: "Killaura", hint: "K" },
-    ModDef { key: "hvh", label: "HvH Orbit", hint: "H" },
-    ModDef { key: "fullrange", label: "Full Range", hint: "F" },
-    ModDef { key: "mace", label: "Mace Mode", hint: "Y" },
-    ModDef { key: "criticals", label: "Criticals", hint: "C" },
-    ModDef { key: "packetcrit", label: "Packet Crits", hint: "P" },
-    ModDef { key: "reach_on", label: "Reach", hint: "L" },
+    ModDef { key: "killaura", label: "Килаура", hint: "K" },
+    ModDef { key: "killaura_v2", label: "Килаура V2", hint: "-" },
+    ModDef { key: "hvh", label: "ХвХ: орбита", hint: "H" },
+    ModDef { key: "fullrange", label: "Дальний рывок", hint: "F" },
+    ModDef { key: "mace", label: "Булава", hint: "Y" },
+    ModDef { key: "criticals", label: "Крит V1", hint: "C" },
+    ModDef { key: "reach_on", label: "Дальность удара", hint: "L" },
 ];
 static MOVEMENT_MODS: [ModDef; 6] = [
-    ModDef { key: "sprint", label: "AutoSprint", hint: "I" },
-    ModDef { key: "spider", label: "Spider", hint: "J" },
-    ModDef { key: "safewalk", label: "SafeWalk", hint: "-" },
-    ModDef { key: "scaffold", label: "Scaffold", hint: "R" },
-    ModDef { key: "fly", label: "Fly + Speed", hint: "G" },
-    ModDef { key: "speedhack", label: "Speedhack", hint: "V" },
+    ModDef { key: "sprint", label: "Автобег", hint: "I" },
+    ModDef { key: "spider", label: "Паук", hint: "J" },
+    ModDef { key: "safewalk", label: "Защита от падения", hint: "-" },
+    ModDef { key: "scaffold", label: "Автомост", hint: "R" },
+    ModDef { key: "fly", label: "Полёт", hint: "G" },
+    ModDef { key: "speedhack", label: "Ускорение", hint: "V" },
 ];
 static RENDER_MODS: [ModDef; 20] = [
-    ModDef { key: "esp", label: "Player ESP", hint: "X" },
-    ModDef { key: "esp3d", label: "3D ESP", hint: "B" },
-    ModDef { key: "tracers", label: "Tracers", hint: "T" },
-    ModDef { key: "freecam", label: "Freecam", hint: "U" },
-    ModDef { key: "freelook", label: "Freelook", hint: "F6" },
-    ModDef { key: "sword", label: "Sword Model", hint: "N" },
-    ModDef { key: "critfx", label: "Crit FX", hint: "-" },
-    ModDef { key: "visualfx", label: "Visual FX", hint: "M" },
-    ModDef { key: "zoom", label: "Smooth Zoom", hint: "Z" },
-    ModDef { key: "staticfov", label: "Static FOV", hint: "-" },
-    ModDef { key: "clearfog", label: "Clear Fog", hint: "-" },
-    ModDef { key: "blockoverlay", label: "Block Overlay", hint: "-" },
-    ModDef { key: "glow", label: "Glow ESP", hint: "-" },
-    ModDef { key: "lowfire", label: "Low Fire", hint: "-" },
-    ModDef { key: "clearwater", label: "Clear Water", hint: "-" },
-    ModDef { key: "clearlava", label: "Clear Lava Fog", hint: "-" },
-    ModDef { key: "guiblur", label: "GUI Blur", hint: "-" },
-    ModDef { key: "particles", label: "Custom Particles", hint: "-" },
-    ModDef { key: "killeffect", label: "Kill Effects", hint: "-" },
-    ModDef { key: "sdk_info", label: "Feature Support", hint: "?" },
+    ModDef { key: "esp", label: "Подсветка игроков", hint: "X" },
+    ModDef { key: "esp3d", label: "Объёмные рамки", hint: "B" },
+    ModDef { key: "tracers", label: "Линии к игрокам", hint: "T" },
+    ModDef { key: "freecam", label: "Свободная камера", hint: "U" },
+    ModDef { key: "freelook", label: "Обзор от третьего лица", hint: "F6" },
+    ModDef { key: "sword", label: "Модель меча", hint: "N" },
+    ModDef { key: "critfx", label: "Эффекты крита", hint: "-" },
+    ModDef { key: "visualfx", label: "Эффекты боя", hint: "M" },
+    ModDef { key: "zoom", label: "Приближение", hint: "Z" },
+    ModDef { key: "staticfov", label: "Постоянный угол обзора", hint: "-" },
+    ModDef { key: "clearfog", label: "Без тумана", hint: "-" },
+    ModDef { key: "blockoverlay", label: "Выделение блока", hint: "-" },
+    ModDef { key: "glow", label: "Светящиеся контуры", hint: "-" },
+    ModDef { key: "lowfire", label: "Низкий огонь", hint: "-" },
+    ModDef { key: "clearwater", label: "Прозрачная вода", hint: "-" },
+    ModDef { key: "clearlava", label: "Без тумана лавы", hint: "-" },
+    ModDef { key: "guiblur", label: "Размытие меню", hint: "-" },
+    ModDef { key: "particles", label: "Частицы удара", hint: "-" },
+    ModDef { key: "killeffect", label: "Эффекты убийства", hint: "-" },
+    ModDef { key: "sdk_info", label: "Поддержка функций", hint: "?" },
 ];
 static HUD_MODS: [ModDef; 10] = [
-    ModDef { key: "hud", label: "Info HUD", hint: "-" },
-    ModDef { key: "modulelist", label: "Module List", hint: "-" },
-    ModDef { key: "watermark", label: "Watermark", hint: "-" },
-    ModDef { key: "keystrokes", label: "Keystrokes", hint: "-" },
-    ModDef { key: "cps", label: "CPS Counter", hint: "-" },
-    ModDef { key: "potionhud", label: "Potion Status", hint: "-" },
-    ModDef { key: "armorhud", label: "Equipment HUD", hint: "-" },
-    ModDef { key: "xhair", label: "Crosshair Editor", hint: "-" },
-    ModDef { key: "targethud", label: "Target HUD", hint: "-" },
-    ModDef { key: "scoreboard", label: "Hide Scoreboard", hint: "-" },
+    ModDef { key: "hud", label: "Информация", hint: "-" },
+    ModDef { key: "modulelist", label: "Активные функции", hint: "-" },
+    ModDef { key: "watermark", label: "Логотип", hint: "-" },
+    ModDef { key: "keystrokes", label: "Нажатия клавиш", hint: "-" },
+    ModDef { key: "cps", label: "Счётчик кликов", hint: "-" },
+    ModDef { key: "potionhud", label: "Эффекты зелий", hint: "-" },
+    ModDef { key: "armorhud", label: "Снаряжение", hint: "-" },
+    ModDef { key: "xhair", label: "Настройка прицела", hint: "-" },
+    ModDef { key: "targethud", label: "Информация о цели", hint: "-" },
+    ModDef { key: "scoreboard", label: "Скрыть таблицу", hint: "-" },
 ];
 static COSMETIC_MODS: [ModDef; 2] = [
-    ModDef { key: "trails", label: "Trails", hint: "-" },
-    ModDef { key: "cosmetics", label: "Cape / Wings", hint: "-" },
+    ModDef { key: "trails", label: "Следы", hint: "-" },
+    ModDef { key: "cosmetics", label: "Плащ и крылья", hint: "-" },
 ];
-static MISC_MODS: [ModDef; 5] = [
-    ModDef { key: "housebuilder", label: "House Builder", hint: "-" },
-    ModDef { key: "hitsound", label: "Hit Sound", hint: "-" },
-    ModDef { key: "fpsboost", label: "FPS Boost", hint: "-" },
-    ModDef { key: "nickswitcher", label: "Nick Switcher", hint: "-" },
-    ModDef { key: "chatspam", label: "Chat Crash", hint: "O" },
+static MISC_MODS: [ModDef; 6] = [
+    ModDef { key: "automine", label: "Автодобыча алмазов", hint: "-" },
+    ModDef { key: "housebuilder", label: "Постройка дома", hint: "-" },
+    ModDef { key: "hitsound", label: "Звук удара", hint: "-" },
+    ModDef { key: "fpsboost", label: "Оптимизация", hint: "-" },
+    ModDef { key: "nickswitcher", label: "Смена ника", hint: "-" },
+    ModDef { key: "chatspam", label: "Сообщения в чат", hint: "O" },
 ];
 /// Config actions. Clicking a row applies/loads it; slot rows also have a
 /// "SAVE CURRENT" button in the right panel.
-static CONFIG_MODS: [ModDef; 10] = [
-    ModDef { key: "preset_fullrange", label: "Preset: Full Range", hint: "CFG" },
-    ModDef { key: "preset_rage", label: "Preset: Rage HvH", hint: "CFG" },
-    ModDef { key: "preset_legit", label: "Preset: Legit", hint: "CFG" },
-    ModDef { key: "preset_visual", label: "Preset: Visual", hint: "CFG" },
-    ModDef { key: "preset_movement", label: "Preset: Movement", hint: "CFG" },
-    ModDef { key: "preset_reset", label: "Reset All (defaults)", hint: "RST" },
-    ModDef { key: "slot1", label: "Config Slot 1", hint: "S1" },
-    ModDef { key: "slot2", label: "Config Slot 2", hint: "S2" },
-    ModDef { key: "slot3", label: "Config Slot 3", hint: "S3" },
-    ModDef { key: "config_info", label: "Config Help", hint: "?" },
+static CONFIG_MODS: [ModDef; 12] = [
+    ModDef { key: "preset_autocrit", label: "Автобой: прыжок", hint: "CFG" },
+    ModDef { key: "preset_v2", label: "Автобой: V2", hint: "CFG" },
+    ModDef { key: "preset_fullrange", label: "Профиль: дальний рывок", hint: "CFG" },
+    ModDef { key: "preset_rage", label: "Профиль: ХвХ", hint: "CFG" },
+    ModDef { key: "preset_legit", label: "Профиль: обычный", hint: "CFG" },
+    ModDef { key: "preset_visual", label: "Профиль: визуал", hint: "CFG" },
+    ModDef { key: "preset_movement", label: "Профиль: движение", hint: "CFG" },
+    ModDef { key: "preset_reset", label: "Сбросить настройки", hint: "RST" },
+    ModDef { key: "slot1", label: "Профиль 1", hint: "S1" },
+    ModDef { key: "slot2", label: "Профиль 2", hint: "S2" },
+    ModDef { key: "slot3", label: "Профиль 3", hint: "S3" },
+    ModDef { key: "config_info", label: "Помощь по профилям", hint: "?" },
 ];
 
 fn mods(cat: u32) -> &'static [ModDef] {
@@ -483,6 +496,7 @@ fn set_num(host: &dyn ClientHost, key: &str, value: f64, step: f64) {
 // current settings to files in the mod's own data folder and load them back.
 
 const CFG_TOGGLES: &[&str] = &[
+    "killaura_v2", "automine",
     "killaura", "hvh", "hvh_crits", "hvh_spin", "hvh_bhop", "hvh_speedhack",
     "fullrange", "mace", "criticals", "packetcrit", "reach_on", "sprint", "spider",
     "safewalk", "scaffold", "bridge_walk", "housebuilder", "fly", "fly_air", "speedhack", "esp", "esp3d",
@@ -593,13 +607,25 @@ fn load_slot(host: &dyn ClientHost, slot: u32) -> Result<(), String> {
             }
         }
     }
-    if loaded == 0 { Err("Slot is empty".to_owned()) } else { Ok(()) }
+    if loaded == 0 { Err("Профиль пуст".to_owned()) } else { Ok(()) }
 }
 
 /// Apply a built-in preset bundle. Presets set conflicting combat modes off,
 /// so exactly one playstyle is active afterwards.
 fn apply_preset(host: &dyn ClientHost, name: &str) {
     match name {
+        "preset_autocrit" | "preset_v2" => {
+            for key in ["hvh", "fullrange", "mace", "criticals", "fly", "speedhack", "scaffold", "housebuilder", "automine"] {
+                set_on(host, key, false);
+            }
+            set_on(host, "killaura", name == "preset_autocrit");
+            set_on(host, "killaura_v2", name == "preset_v2");
+            set_on(host, "reach_on", false);
+            set_num(host, "ka_range", 3.0, 0.1);
+            set_num(host, "reach", 3.0, 0.1);
+            set_on(host, "critfx", true);
+            set_on(host, "targethud", true);
+        }
         // Full Range: wind-charge leaps from the inventory, dive crits.
         "preset_fullrange" => {
             set_on(host, "fullrange", true);
@@ -722,160 +748,142 @@ enum Ctl {
 fn controls(key: &str) -> Vec<Ctl> {
     match key {
         "scaffold" => vec![
-            Ctl::Toggle("bridge_walk", "AUTO WALK"),
-            Ctl::Slider("build_rate", "BLOCKS / SECOND", 1.0, 20.0, 1.0),
-            Ctl::Info("MATERIAL", "Hold a solid building block"),
+            Ctl::Toggle("bridge_walk", "АВТОХОДЬБА"),
+            Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
+            Ctl::Info("МАТЕРИАЛ", "Возьмите строительный блок"),
         ],
         "housebuilder" => vec![
-            Ctl::Slider("build_rate", "BLOCKS / SECOND", 1.0, 20.0, 1.0),
-            Ctl::Info("PLAN", "5x5 shelter, doorway ahead"),
-            Ctl::Info("MATERIAL", "Hold blocks; 96 for empty site"),
-            Ctl::Info("SERVER", "Normal reach and build rules"),
+            Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
+            Ctl::Info("ПЛАН", "Дом 5×5, дверь впереди"),
+            Ctl::Info("МАТЕРИАЛ", "Нужно около 96 блоков"),
+            Ctl::Info("СЕРВЕР", "Обычные правила строительства"),
         ],
         "sdk_info" => vec![
-            Ctl::Info("PING / GUI BLUR", "Available in this SDK"),
-            Ctl::Info("SCOREBOARD", "Hide sidebar supported"),
-            Ctl::Info("FULLBRIGHT", "Needs a lightmap hook"),
-            Ctl::Info("MOTION BLUR", "Needs post processing"),
-            Ctl::Info("1.7 ANIMATIONS", "No vanilla pose hook"),
-            Ctl::Info("NO HURT CAM", "Vanilla tilt not exposed"),
-            Ctl::Info("ENCHANT GLINT", "No vanilla glint override"),
-            Ctl::Info("HIT COLOR", "No vanilla hurt-tint hook"),
-            Ctl::Info("ITEM PHYSICS", "No dropped-item pose hook"),
-            Ctl::Info("TIME / WEATHER", "No client clock override"),
-            Ctl::Info("CUSTOM SKY", "No vanilla sky replacement"),
-            Ctl::Info("SCOREBOARD STYLE", "No client score snapshot"),
+            Ctl::Info("ПИНГ И РАЗМЫТИЕ", "Поддерживаются движком"),
+            Ctl::Info("ТАБЛИЦА СЕРВЕРА", "Можно скрыть"),
+            Ctl::Info("ДАЛЬНОСТЬ УДАРА", "Окончательное решение сервера"),
         ],
-        "killaura" => vec![
-            Ctl::Slider("ka_range", "RANGE", 2.5, 6.0, 0.1),
-            Ctl::Slider("ka_cps", "CPS", 1.0, 20.0, 1.0),
-            Ctl::Slider("ka_speed", "AIM SPEED", 5.0, 180.0, 5.0),
-            Ctl::Slider("reach", "REACH", 3.0, 8.0, 0.1),
-            Ctl::Choice("ka_rot", "ROTATION", &["INSTANT", "SMOOTH", "SPIN"]),
+        "killaura" | "killaura_v2" => vec![
+            Ctl::Slider("ka_range", "ДАЛЬНОСТЬ", 2.5, 6.0, 0.1),
+            Ctl::Toggle("reach_on", "УВЕЛИЧЕННАЯ ДАЛЬНОСТЬ"),
+            Ctl::Info("АТАКА", "По откату; V2 без автопрыжка"),
         ],
-        "criticals" => vec![Ctl::Slider("crit_range", "CRIT RANGE", 1.5, 6.0, 0.1)],
-        "packetcrit" => vec![
-            Ctl::Slider("crit_range", "CRIT RANGE", 1.5, 6.0, 0.1),
-            Ctl::Slider("ka_speed", "AIM SPEED", 5.0, 180.0, 5.0),
-        ],
+        "automine" => vec![Ctl::Info("ДОБЫЧА", "Возьмите железную кирку или лучше"),
+            Ctl::Info("ПОИСК", "Руда в загруженных блоках рядом")],
+        "criticals" => vec![Ctl::Info("КРИТ V1", "Подход: прыжок и удар на спаде")],
         "hvh" => vec![
-            Ctl::Slider("hvh_range", "RANGE", 2.5, 6.5, 0.1),
-            Ctl::Slider("hvh_radius", "ORBIT", 1.0, 4.5, 0.1),
-            Ctl::Slider("hvh_speed", "SPIN SPEED", 10.0, 240.0, 5.0),
-            Ctl::Slider("hvh_cps", "CPS", 1.0, 20.0, 1.0),
-            Ctl::Toggle("hvh_crits", "CRITS"),
-            Ctl::Toggle("hvh_spin", "SPIN"),
-            Ctl::Toggle("hvh_bhop", "B-HOP"),
-            Ctl::Toggle("hvh_speedhack", "SPEEDHACK"),
+            Ctl::Toggle("reach_on", "УВЕЛИЧЕННАЯ ДАЛЬНОСТЬ"),
+            Ctl::Info("АТАКА", "Криты по откату оружия"),
+            Ctl::Info("ОБХОД", "Радиус выбирается автоматически"),
         ],
         "fullrange" => vec![
-            Ctl::Slider("fr_range", "ENGAGE RANGE", 8.0, 64.0, 1.0),
-            Ctl::Slider("fr_height", "WIND LEAP HEIGHT", 2.0, 8.0, 0.5),
-            Ctl::Slider("reach", "HIT REACH", 3.0, 8.0, 0.1),
+            Ctl::Slider("fr_range", "ДАЛЬНОСТЬ СБЛИЖЕНИЯ", 8.0, 64.0, 1.0),
+            Ctl::Slider("fr_height", "ВЫСОТА РЫВКА", 2.0, 8.0, 0.5),
+            Ctl::Slider("reach", "ДАЛЬНОСТЬ УДАРА", 3.0, 8.0, 0.1),
         ],
         "mace" => vec![
-            Ctl::Slider("mace_range", "ENGAGE RANGE", 4.0, 24.0, 1.0),
+            Ctl::Slider("mace_range", "ДАЛЬНОСТЬ СБЛИЖЕНИЯ", 4.0, 24.0, 1.0),
             Ctl::Slider("mace_cps", "CPS", 1.0, 20.0, 1.0),
-            Ctl::Slider("reach", "HIT REACH", 3.0, 8.0, 0.1),
+            Ctl::Slider("reach", "ДАЛЬНОСТЬ УДАРА", 3.0, 8.0, 0.1),
         ],
-        "reach_on" => vec![Ctl::Slider("reach", "REACH", 3.0, 8.0, 0.1)],
-        "chatspam" => vec![Ctl::Slider("chat_rate", "MESSAGES/S", 1.0, 10.0, 1.0)],
-        "slot1" | "slot2" | "slot3" => vec![Ctl::Button("LOAD SLOT"), Ctl::Button("SAVE CURRENT SLOT")],
-        "preset_fullrange" | "preset_rage" | "preset_legit" | "preset_visual" | "preset_movement" => {
-            vec![Ctl::Button("APPLY PRESET")]
+        "reach_on" => vec![Ctl::Slider("reach", "ДАЛЬНОСТЬ УДАРА", 3.0, 8.0, 0.1)],
+        "chatspam" => vec![Ctl::Slider("chat_rate", "СООБЩЕНИЙ В СЕКУНДУ", 1.0, 10.0, 1.0)],
+        "slot1" | "slot2" | "slot3" => vec![Ctl::Button("ЗАГРУЗИТЬ ПРОФИЛЬ"), Ctl::Button("СОХРАНИТЬ ПРОФИЛЬ")],
+        "preset_autocrit" | "preset_v2" | "preset_fullrange" | "preset_rage" | "preset_legit" | "preset_visual" | "preset_movement" => {
+            vec![Ctl::Button("ПРИМЕНИТЬ ПРОФИЛЬ")]
         }
-        "preset_reset" => vec![Ctl::Button("RESET TO DEFAULTS")],
+        "preset_reset" => vec![Ctl::Button("СБРОСИТЬ НАСТРОЙКИ")],
         "config_info" => vec![
-            Ctl::Button("NO ACTION"),
+            Ctl::Button("НЕТ ДЕЙСТВИЯ"),
         ],
         "esp" => vec![
-            Ctl::Slider("esp_range", "RANGE", 8.0, 64.0, 4.0),
-            Ctl::Choice("esp_targets", "SHOW", &["PLAYERS ONLY", "PLAYERS + MOBS"]),
-            Ctl::Toggle("esp_box", "BOX"),
-            Ctl::Toggle("esp_hp", "HEALTH"),
-            Ctl::Toggle("esp_name", "NAMES"),
+            Ctl::Slider("esp_range", "ДАЛЬНОСТЬ", 8.0, 64.0, 4.0),
+            Ctl::Choice("esp_targets", "ПОКАЗЫВАТЬ", &["ТОЛЬКО ИГРОКИ", "ИГРОКИ И МОБЫ"]),
+            Ctl::Toggle("esp_box", "РАМКА"),
+            Ctl::Toggle("esp_hp", "ЗДОРОВЬЕ"),
+            Ctl::Toggle("esp_name", "ИМЕНА"),
         ],
         "esp3d" => vec![
-            Ctl::Slider("esp3d_range", "RANGE", 8.0, 96.0, 4.0),
-            Ctl::Toggle("esp3d_fill", "GLASS FILL"),
-            Ctl::Toggle("esp3d_hp", "HEALTH BAR"),
+            Ctl::Slider("esp3d_range", "ДАЛЬНОСТЬ", 8.0, 96.0, 4.0),
+            Ctl::Toggle("esp3d_fill", "ПРОЗРАЧНАЯ ЗАЛИВКА"),
+            Ctl::Toggle("esp3d_hp", "ПОЛОСА ЗДОРОВЬЯ"),
         ],
         "fly" => vec![
-            Ctl::Slider("fly_speed", "SPEED", 1.0, 6.0, 0.1),
-            Ctl::Toggle("fly_air", "AIR CONTROL"),
+            Ctl::Slider("fly_speed", "СКОРОСТЬ", 1.0, 6.0, 0.1),
+            Ctl::Toggle("fly_air", "УПРАВЛЕНИЕ В ВОЗДУХЕ"),
         ],
-        "speedhack" => vec![Ctl::Slider("speed_mult", "MULTIPLIER", 1.0, 4.0, 0.05)],
-        "sword" => vec![Ctl::Choice("sword_style", "STYLE", &["NEON", "GOLD", "BLOOD"])],
+        "speedhack" => vec![Ctl::Slider("speed_mult", "МНОЖИТЕЛЬ", 1.0, 4.0, 0.05)],
+        "sword" => vec![Ctl::Choice("sword_style", "СТИЛЬ", &["НЕОН", "ЗОЛОТО", "КРОВЬ"])],
         "critfx" => vec![
-            Ctl::Toggle("critfx_ring", "IMPACT RING"),
-            Ctl::Slider("critfx_count", "PARTICLES", 4.0, 24.0, 1.0),
+            Ctl::Toggle("critfx_ring", "КОЛЬЦО УДАРА"),
+            Ctl::Slider("critfx_count", "ЧАСТИЦЫ", 4.0, 24.0, 1.0),
         ],
         "visualfx" => vec![
-            Ctl::Toggle("visualfx_marker", "HITMARKER"),
-            Ctl::Toggle("visualfx_ring", "TARGET RING"),
+            Ctl::Toggle("visualfx_marker", "МЕТКА ПОПАДАНИЯ"),
+            Ctl::Toggle("visualfx_ring", "КОЛЬЦО ЦЕЛИ"),
         ],
         "tracers" => vec![
-            Ctl::Slider("tracer_range", "RANGE", 16.0, 512.0, 8.0),
-            Ctl::Choice("esp_targets", "SHOW", &["PLAYERS ONLY", "PLAYERS + MOBS"]),
+            Ctl::Slider("tracer_range", "ДАЛЬНОСТЬ", 16.0, 512.0, 8.0),
+            Ctl::Choice("esp_targets", "ПОКАЗЫВАТЬ", &["ТОЛЬКО ИГРОКИ", "ИГРОКИ И МОБЫ"]),
         ],
         "zoom" => vec![Ctl::Slider("zoom_factor", "ZOOM", 1.5, 8.0, 0.5)],
         "staticfov" => vec![Ctl::Slider("fov_lock", "FOV", 30.0, 110.0, 5.0)],
         "xhair" => vec![
-            Ctl::Choice("xhair_style", "STYLE", &["CROSS", "DOT", "CIRCLE"]),
-            Ctl::Choice("xhair_color", "COLOR", &["ACCENT", "RGB"]),
-            Ctl::Slider("xhair_size", "SIZE", 1.0, 12.0, 1.0),
-            Ctl::Slider("xhair_gap", "GAP", 0.0, 8.0, 1.0),
-            Ctl::Slider("xhair_width", "THICKNESS", 1.0, 4.0, 0.5),
-            Ctl::Toggle("xhair_outline", "DARK OUTLINE"),
-            Ctl::Toggle("xhair_dot", "CENTER DOT"),
-            Ctl::Toggle("xhair_dynamic", "DYNAMIC GAP"),
-            Ctl::Slider("xhair_r", "RED", 0.0, 255.0, 1.0),
-            Ctl::Slider("xhair_g", "GREEN", 0.0, 255.0, 1.0),
-            Ctl::Slider("xhair_b", "BLUE", 0.0, 255.0, 1.0),
-            Ctl::Slider("xhair_alpha", "OPACITY %", 5.0, 100.0, 5.0),
+            Ctl::Choice("xhair_style", "СТИЛЬ", &["КРЕСТ", "ТОЧКА", "КРУГ"]),
+            Ctl::Choice("xhair_color", "ЦВЕТ", &["ОСНОВНОЙ", "RGB"]),
+            Ctl::Slider("xhair_size", "РАЗМЕР", 1.0, 12.0, 1.0),
+            Ctl::Slider("xhair_gap", "ОТСТУП", 0.0, 8.0, 1.0),
+            Ctl::Slider("xhair_width", "ТОЛЩИНА", 1.0, 4.0, 0.5),
+            Ctl::Toggle("xhair_outline", "ОБВОДКА"),
+            Ctl::Toggle("xhair_dot", "ТОЧКА В ЦЕНТРЕ"),
+            Ctl::Toggle("xhair_dynamic", "ДИНАМИЧЕСКИЙ ОТСТУП"),
+            Ctl::Slider("xhair_r", "КРАСНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("xhair_g", "ЗЕЛЁНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("xhair_b", "СИНИЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("xhair_alpha", "НЕПРОЗРАЧНОСТЬ %", 5.0, 100.0, 5.0),
         ],
         "blockoverlay" => vec![
-            Ctl::Choice("block_color", "COLOR", &["ACCENT", "WHITE", "RED", "GREEN"]),
-            Ctl::Slider("block_width", "THICKNESS", 1.0, 5.0, 0.5),
-            Ctl::Slider("block_fill", "FILL %", 0.0, 60.0, 2.0),
+            Ctl::Choice("block_color", "ЦВЕТ", &["ОСНОВНОЙ", "БЕЛЫЙ", "КРАСНЫЙ", "ЗЕЛЁНЫЙ"]),
+            Ctl::Slider("block_width", "ТОЛЩИНА", 1.0, 5.0, 0.5),
+            Ctl::Slider("block_fill", "ЗАЛИВКА %", 0.0, 60.0, 2.0),
         ],
         "particles" => vec![
-            Ctl::Choice("particle_style", "STYLE", &["CRIT", "SHARP", "DUST"]),
-            Ctl::Slider("particle_mult", "MULTIPLIER", 1.0, 5.0, 0.5),
-            Ctl::Slider("particle_scale", "DUST SIZE", 0.2, 2.0, 0.1),
+            Ctl::Choice("particle_style", "СТИЛЬ", &["КРИТ", "ИСКРЫ", "ПЫЛЬ"]),
+            Ctl::Slider("particle_mult", "МНОЖИТЕЛЬ", 1.0, 5.0, 0.5),
+            Ctl::Slider("particle_scale", "РАЗМЕР ПЫЛИ", 0.2, 2.0, 0.1),
         ],
-        "freelook" => vec![Ctl::Slider("freelook_distance", "DISTANCE", 1.0, 6.0, 0.5)],
+        "freelook" => vec![Ctl::Slider("freelook_distance", "РАССТОЯНИЕ", 1.0, 6.0, 0.5)],
         "hud" => vec![
-            Ctl::Toggle("hud_ping", "SERVER PING"),
-            Ctl::Toggle("hud_coords", "COORDINATES"),
-            Ctl::Toggle("hud_facing", "FACING"),
+            Ctl::Toggle("hud_ping", "ПИНГ СЕРВЕРА"),
+            Ctl::Toggle("hud_coords", "КООРДИНАТЫ"),
+            Ctl::Toggle("hud_facing", "НАПРАВЛЕНИЕ"),
         ],
-        "armorhud" => vec![Ctl::Toggle("armor_hands", "SHOW HANDS")],
+        "armorhud" => vec![Ctl::Toggle("armor_hands", "ПОКАЗЫВАТЬ РУКИ")],
         "killeffect" => vec![Ctl::Choice(
             "killeffect_style",
-            "STYLE",
-            &["SPARKS", "FIREWORK"],
+            "СТИЛЬ",
+            &["ИСКРЫ", "ФЕЙЕРВЕРК"],
         )],
         "trails" => vec![
-            Ctl::Choice("trail_style", "STYLE", &["DOTS", "LINE"]),
-            Ctl::Toggle("trail_moving", "ONLY MOVING"),
+            Ctl::Choice("trail_style", "СТИЛЬ", &["ТОЧКИ", "ЛИНИЯ"]),
+            Ctl::Toggle("trail_moving", "ТОЛЬКО В ДВИЖЕНИИ"),
         ],
         "nickswitcher" => vec![
-            Ctl::Choice("nick_style", "DISPLAY AS", &["STEVE", "ALEX", "NOTCH", "HEROBRINE"]),
-            Ctl::Button("SWITCH NICK"),
+            Ctl::Choice("nick_style", "ОТОБРАЖАТЬ КАК", &["STEVE", "ALEX", "NOTCH", "HEROBRINE"]),
+            Ctl::Button("СМЕНИТЬ НИК"),
         ],
         "cosmetics" => vec![Ctl::Choice(
             "cosmetic_style",
-            "STYLE",
-            &["CAPE", "WINGS", "HALO"],
+            "СТИЛЬ",
+            &["ПЛАЩ", "КРЫЛЬЯ", "НИМБ"],
         )],
         "hitsound" => vec![
-            Ctl::Slider("hs_volume", "VOLUME", 0.0, 1.0, 0.05),
-            Ctl::Slider("hs_pitch", "PITCH", 0.8, 1.2, 0.05),
+            Ctl::Slider("hs_volume", "ГРОМКОСТЬ", 0.0, 1.0, 0.05),
+            Ctl::Slider("hs_pitch", "ТОН", 0.8, 1.2, 0.05),
         ],
         "freecam" => vec![
-            Ctl::Slider("speed", "SPEED", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP),
-            Ctl::Toggle("noclip", "NOCLIP"),
+            Ctl::Slider("speed", "СКОРОСТЬ", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP),
+            Ctl::Toggle("noclip", "СКВОЗЬ СТЕНЫ"),
         ],
         _ => Vec::new(),
     }
@@ -970,37 +978,47 @@ fn visible_controls(l: Lay) -> usize {
 
 fn module_description(key: &str) -> &'static str {
     match key {
-        "scaffold" => "Fast bridge placement underfoot and ahead. Auto walk waits for solid footing. Hold building blocks; R toggles.",
-        "housebuilder" => "Build a 5x5 shelter around your starting position with placement packets, without walking or turning. Toggle off/on to start a new plan.",
-        "freelook" => "Hold F6 to orbit the player. Release to restore your camera.",
-        "zoom" => "Hold Z for smooth optical zoom. The camera eases in and out.",
-        "xhair" => "Live preview. Shape, RGB, opacity, outline and movement spread.",
-        "hud" => "FPS, server tab-list ping, player coordinates and compass direction.",
-        "modulelist" => "A compact list of enabled modules on the right side of the HUD.",
-        "armorhud" => "Equipment icons and remaining durability. Optional main and off hand.",
-        "potionhud" => "Active potion effects with exact minute and second timers.",
-        "cps" => "Physical mouse clicks in the last second, counted separately per button.",
-        "keystrokes" => "Movement keys, jump and both mouse buttons respond as you press them.",
-        "blockoverlay" => "Color, line thickness and translucent fill for the selected block.",
-        "particles" => "Extra particles after a local attack and a reported health decrease.",
-        "killeffect" => "A burst at a watched target's confirmed death. Unloading is not a kill.",
-        "guiblur" => "Game background blur for menus and containers. Uses the game's blur radius.",
-        "clearwater" => "Remove the underwater overlay and water fog while submerged.",
-        "clearlava" => "Remove lava fog while submerged. Lava surfaces remain opaque.",
-        "clearfog" => "Remove distance and submersion fog. This does not change lighting.",
-        "scoreboard" => "Hide the server sidebar. Other HUD layers stay visible.",
-        "trails" => "End-rod particle trails attached to the player, including in third person.",
-        "cosmetics" => "Local particle cape, wings or halo attached to the player.",
-        "sdk_info" => "Available features and current engine limitations are listed below.",
-        "nickswitcher" => "Changes your local display name in chat and name tags. Your offline account and world save remain unchanged.",
-        "slot1" | "slot2" | "slot3" => "Select a slot, then LOAD or SAVE. Slots keep all visual settings.",
-        "preset_reset" => "Restore current defaults. Saved slots are kept.",
-        "preset_visual" => "Enable the visual suite, HUD widgets and a custom crosshair.",
-        "config_info" => "Presets apply with the action button. Saved slots load only on request.",
-        "lowfire" => "Move the first-person fire overlay down to keep the view clear.",
-        "staticfov" => "Keep a fixed field of view while running or affected by potions.",
-        "fpsboost" => "Reuse entity snapshots for four ticks to reduce overlay overhead.",
-        _ => "Select a module to configure it. Changes apply immediately and can be saved to a slot.",
+        "preset_autocrit" => "Готовый автобой: наведение, прыжок и удар по откату. Дальность 3 блока. Нажмите применить.",
+        "preset_v2" => "Автонаведение без прыжка. Удары только на естественном спаде и после отката оружия.",
+        "killaura_v2" => "Наведение без автопрыжка. Для крита нужно падать: прыгайте вручную или сходите с блока. На земле удар ожидает.",
+        "automine" => "Ищет алмазы рядом и строит путь с добычей препятствий. Не видит скрытые сервером руды. Останавливается у жидкостей и опасных обрывов.",
+        "killaura" => "Автоматический прыжок и удар по игроку на спаде. Только после полного отката оружия.",
+        "criticals" => "Крит V1: подойдите к игроку — автоматический прыжок и удар на спаде. В воде и на лестнице крит невозможен.",
+        "reach_on" => "Увеличивает выбор цели точно под прицелом. Стены перекрывают удар. Допустимую дальность определяет сервер.",
+        "hvh" => "Обход противника по кругу и критические удары по откату. Без вращения камеры и ускорения.",
+        "fullrange" => "Сближение с противником с помощью заряда ветра. Заряд должен быть в инвентаре.",
+        "mace" => "Удар булавой после подъёма зарядом ветра.",
+        "scaffold" => "Строит мост под ногами. Возьмите строительные блоки. Переключение: R.",
+        "housebuilder" => "Строит дом 5×5. Возьмите блоки. Выключите и включите для нового плана.",
+        "freelook" => "Удерживайте F6 для обзора вокруг игрока. Отпустите для возврата камеры.",
+        "zoom" => "Удерживайте Z для плавного приближения.",
+        "xhair" => "Форма, цвет, прозрачность и обводка прицела.",
+        "hud" => "Частота кадров, пинг сервера, координаты и направление.",
+        "modulelist" => "Список включённых функций справа.",
+        "armorhud" => "Снаряжение и оставшаяся прочность.",
+        "potionhud" => "Эффекты зелий и время до их окончания.",
+        "cps" => "Количество нажатий каждой кнопки мыши за последнюю секунду.",
+        "keystrokes" => "Показывает нажатия клавиш движения, прыжка и кнопок мыши.",
+        "blockoverlay" => "Цвет, толщина контура и заливка выбранного блока.",
+        "particles" => "Частицы после удара и подтверждённого уменьшения здоровья цели.",
+        "killeffect" => "Эффект после подтверждённой смерти цели.",
+        "guiblur" => "Размытие фона меню и инвентаря.",
+        "clearwater" => "Убирает подводный туман и наложение воды.",
+        "clearlava" => "Убирает туман лавы. Поверхность лавы остаётся непрозрачной.",
+        "clearfog" => "Убирает туман вдали, в воде и лаве.",
+        "scoreboard" => "Скрывает боковую таблицу сервера.",
+        "trails" => "След из частиц за игроком.",
+        "cosmetics" => "Локальные плащ, крылья или нимб из частиц.",
+        "sdk_info" => "Доступные возможности и ограничения движка.",
+        "nickswitcher" => "Меняет локальное отображение ника в чате и над игроком.",
+        "preset_reset" => "Восстанавливает исходные настройки. Профили сохраняются.",
+        "preset_visual" => "Включает визуальные эффекты, информацию и прицел.",
+        "config_info" => "Применяйте готовые настройки или сохраняйте собственные профили.",
+        "lowfire" => "Опускает огонь, чтобы не закрывать обзор.",
+        "staticfov" => "Постоянный угол обзора при беге и эффектах зелий.",
+        "fpsboost" => "Обновляет подсветку реже для снижения нагрузки.",
+        "slot1" | "slot2" | "slot3" => "Загрузите или сохраните выбранный профиль.",
+        _ => "Выберите функцию. Настройки применяются сразу.",
     }
 }
 
@@ -1345,7 +1363,8 @@ fn find_target(host: &dyn ClientHost, range: f64, by_angle: bool) -> Option<Targ
                 continue;
             }
         }
-        let dist = logic::distance(eye, center);
+        let closest = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
+        let dist = logic::distance(eye, closest);
         if dist > range {
             continue;
         }
@@ -1397,6 +1416,17 @@ fn strength(host: &dyn ClientHost) -> f32 {
     host.local_player()
         .and_then(|p| p.attack_strength_scale(host, 0.5))
         .unwrap_or(1.0)
+}
+
+fn critical_ready(host: &dyn ClientHost) -> bool {
+    let Some(player) = host.local_player() else { return false };
+    let entity = player.entity();
+    !entity.on_ground(host).unwrap_or(true)
+        && !entity.is_sprinting(host).unwrap_or(true)
+        && !entity.is_in_water(host).unwrap_or(true)
+        && !entity.is_in_lava(host).unwrap_or(true)
+        && !entity.is_passenger(host).unwrap_or(true)
+        && !host.living(entity).and_then(|living| living.is_climbing(host)).unwrap_or(true)
 }
 
 /// Whether a stack is the named item: registry key when known, localized name
@@ -1479,19 +1509,19 @@ impl Mod {
             host.set_setting(ID, "nick_style", &next.to_string());
             set_on(host, "nickswitcher", true);
             let name = ["Steve", "Alex", "Notch", "Herobrine"][next as usize];
-            self.config_msg(&format!("Display nick: {name} (local only)"));
+            self.config_msg(&format!("Отображаемый ник: {name} (локально)"));
         } else if let Some(slot) = slot_number(key) {
             match save_slot(host, slot) {
-                Ok(()) => self.config_msg(&format!("Saved to slot {slot}")),
-                Err(error) => self.config_msg(&format!("Save failed: {error}")),
+                Ok(()) => self.config_msg(&format!("Сохранён профиль {slot}")),
+                Err(error) => self.config_msg(&format!("Ошибка сохранения: {error}")),
             }
         } else if key.starts_with("preset_") {
             apply_preset(host, key);
             self.fr_phase.store(0, Relaxed);
             self.crit_armed.store(0, Relaxed);
-            self.config_msg(&format!("Preset applied: {key}"));
+            self.config_msg("Профиль применён");
         } else {
-            self.config_msg("Slot: row = LOAD, button = SAVE");
+            self.config_msg("Строка загружает профиль, кнопка сохраняет");
             return;
         }
         play_ui(host, "minecraft:ui.button.click");
@@ -1501,7 +1531,7 @@ impl Mod {
         if key == "freecam" {
             self.pending.fetch_or(ACT_FREECAM, Relaxed);
         } else if key == "config_info" {
-            self.config_msg("Select a slot, then LOAD or SAVE. Reset keeps saved slots.");
+            self.config_msg("Выберите профиль для загрузки или сохранения. Сброс не удаляет профили.");
             play_ui(host, "minecraft:ui.button.click");
         } else if key == "sdk_info" {
             return;
@@ -1509,15 +1539,15 @@ impl Mod {
             apply_preset(host, key);
             self.fr_phase.store(0, Relaxed);
             self.crit_armed.store(0, Relaxed);
-            self.config_msg(&format!("Preset applied: {key}"));
+            self.config_msg("Профиль применён");
             play_ui(host, "minecraft:ui.button.click");
         } else if let Some(slot) = slot_number(key) {
             let result = load_slot(host, slot);
             self.fr_phase.store(0, Relaxed);
             self.crit_armed.store(0, Relaxed);
             match result {
-                Ok(()) => self.config_msg(&format!("Loaded config slot {slot}")),
-                Err(error) => self.config_msg(&format!("Load failed: {error}")),
+                Ok(()) => self.config_msg(&format!("Загружен профиль {slot}")),
+                Err(error) => self.config_msg(&format!("Ошибка загрузки: {error}")),
             }
             play_ui(host, "minecraft:ui.button.click");
         } else {
@@ -1562,7 +1592,7 @@ impl Mod {
                 host.set_setting(ID, key, &next.to_string());
             }
             Ctl::Button(label) => {
-                if *label == "LOAD SLOT" { self.toggle_module(host, key); }
+                if *label == "ЗАГРУЗИТЬ ПРОФИЛЬ" { self.toggle_module(host, key); }
                 else { self.run_config_action(host, key); }
             }
             Ctl::Info(_, _) => {}
@@ -1589,7 +1619,7 @@ impl Mod {
     }
 
     fn falling(&self) -> bool {
-        self.fall_ticks.load(Relaxed) > 0
+        self.fall_ticks.load(Relaxed) > 0 && f32::from_bits(self.last_dy.load(Relaxed)) < -0.02
     }
 
     fn jump_for_crit(&self, host: &mut dyn ClientHost) {
@@ -1658,14 +1688,17 @@ impl Mod {
     /// fire where the player died once the server reports it.
     fn try_hit(&self, host: &mut dyn ClientHost, target: &Target, crit: bool) -> bool {
         let hit = attack(host, crit);
-        if hit { self.watch_targets(host, &[target.entity]); }
+        if hit {
+            self.watch_targets(host, &[target.entity]);
+            if let Some(watch) = self.hit_watch.lock().unwrap_or_else(|p| p.into_inner())
+                .iter_mut().find(|watch| watch.entity == target.entity) {
+                watch.critical = crit;
+            }
+        }
         hit
     }
 
     fn watch_targets(&self, host: &dyn ClientHost, targets: &[EntityRef]) {
-        if !on(host, "particles") && !on(host, "killeffect") && !on(host, "visualfx") && !on(host, "xhair") {
-            return;
-        }
         let mut watches = self.hit_watch.lock().unwrap_or_else(|p| p.into_inner());
         for &entity in targets.iter().take(8) {
             if entity.id() == LOCAL_ID.load(Relaxed) { continue; }
@@ -1675,11 +1708,15 @@ impl Mod {
             let at = Aabb::from_corners(bounds[0], bounds[1]).center();
             if let Some(watch) = watches.iter_mut().find(|watch| watch.entity == entity) {
                 watch.at = at;
-                watch.health = health;
-                watch.since = self.tick_now();
+                if !watch.pending || self.tick_now().wrapping_sub(watch.since) > 12 {
+                    watch.health = health;
+                    watch.since = self.tick_now();
+                }
                 watch.pending = true;
+                watch.critical = self.falling() && strength(host) >= 0.9;
             } else if watches.len() < 16 {
-                watches.push(HitWatch { entity, at, health, since: self.tick_now(), pending: true });
+                watches.push(HitWatch { entity, at, health, since: self.tick_now(), pending: true,
+                    critical: self.falling() && strength(host) >= 0.9 });
             }
         }
     }
@@ -1698,6 +1735,10 @@ impl Mod {
                 watch.at = Aabb::from_corners(bounds[0], bounds[1]).center();
             }
             if health < watch.health && watch.pending && age <= 12 {
+                let mut labels = self.damage_labels.lock().unwrap_or_else(|p| p.into_inner());
+                if labels.len() >= 32 { labels.remove(0); }
+                labels.push(DamageLabel { at: [watch.at[0], watch.at[1] + 1.1, watch.at[2]],
+                    since: self.tick_now(), hearts: (watch.health - health) / 2.0, critical: watch.critical });
                 self.hit_flash.store(5, Relaxed);
                 if on(host, "particles") { self.custom_particles(host, watch.at); }
                 watch.pending = false;
@@ -1826,14 +1867,14 @@ impl Mod {
             let anchor = feet.map(|n| n.floor() as i32);
             state.plan = building::house(anchor, building::direction(rotation[0]));
             state.anchor = Some(anchor);
-            let _ = host.chat_line(Text::literal("House Builder: hold building blocks. Building a 5x5 shelter; toggle off to stop."));
+            let _ = host.chat_line(Text::literal("Постройка дома: возьмите блоки. Строится дом 5×5; выключите функцию для остановки."));
         }
         if house {
             state.plan.retain(|pos| replaceable(host, *pos));
             if state.plan.is_empty() {
                 set_on(host, "housebuilder", false);
                 *state = building::BuildState::default();
-                let _ = host.chat_line(Text::literal("House Builder: shelter complete."));
+                let _ = host.chat_line(Text::literal("Постройка дома завершена."));
                 return;
             }
         }
@@ -1873,7 +1914,7 @@ impl Mod {
 
     /// Killaura + criticals: aim and hit on the attack cooldown only.
     fn combat(&self, host: &mut dyn ClientHost) {
-        if on(host, "housebuilder") || on(host, "scaffold") || fc::active() || perspective::view().is_some() || host.observed_screen_id().is_some() || !host.playing() {
+        if on(host, "automine") || on(host, "housebuilder") || on(host, "scaffold") || fc::active() || perspective::view().is_some() || host.observed_screen_id().is_some() || !host.playing() {
             return;
         }
         if on_mut(host, "fullrange") {
@@ -1894,13 +1935,13 @@ impl Mod {
             return;
         }
         let now = self.tick_now();
-        let ka = on_mut(host, "killaura");
-        let packetcrit = on_mut(host, "packetcrit");
-        let crits = on_mut(host, "criticals") || packetcrit;
+        let v2 = on_mut(host, "killaura_v2");
+        let ka = on_mut(host, "killaura") || v2;
+        let packetcrit = false;
+        let crits = ka || on_mut(host, "criticals");
         let ka_range = f64_of(host, "ka_range", 4.2).clamp(2.5, 6.0);
-        let crit_range = f64_of(host, "crit_range", 3.0).clamp(1.5, 6.0);
-        let cps = f64_of(host, "ka_cps", 12.0).clamp(1.0, 20.0);
-        let interval = ((20.0 / cps).round() as u32).max(1);
+        let crit_range = reach;
+        let interval = 1;
         // Critical swings retry at least every third tick, so a refused click
         // can never pile up and fire a weak hit later.
         let crit_interval = interval.max(3);
@@ -1926,20 +1967,20 @@ impl Mod {
             .unwrap_or(false);
         let armed = self.crit_armed.load(Relaxed) == 1;
         let pending = self.packet_pending.swap(0, Relaxed) == 1;
-        let want = ka || armed || pending || (held && !packetcrit);
+        let want = ka || crits || armed || pending || (held && !packetcrit);
         if !want {
             return;
         }
 
         // Aim: killaura always, packet mode only while a substituted hit is in
         // flight or the player's own click started one.
-        let aim_on = ka || (packetcrit && (armed || pending || held));
+        let aim_on = ka || crits;
         if aim_on
             && let Some(camera) = host.camera()
         {
-            let speed = f64_of(host, "ka_speed", 40.0).clamp(5.0, 180.0) as f32;
+            let speed = 40.0;
             let aim = (logic::yaw_to(camera.position, target.center), logic::pitch_to(camera.position, target.center));
-            let mode = host.setting_choice("ka_rot").unwrap_or(1);
+            let mode = 1;
             let (yaw, pitch) = match mode {
                 0 => aim,
                 2 => (camera.yaw + speed, logic::step_pitch(camera.pitch, aim.1, speed)),
@@ -1952,7 +1993,7 @@ impl Mod {
         }
 
         let charge = strength(host);
-        let ready = charge >= 0.95;
+        let ready = charge >= 1.0;
         let facing = match host.camera() {
             Some(camera) => {
                 let aim = (logic::yaw_to(camera.position, target.center), logic::pitch_to(camera.position, target.center));
@@ -1961,7 +2002,7 @@ impl Mod {
             None => 0.0,
         };
         let aimed = facing < if host.setting_choice("ka_rot").unwrap_or(1) == 2 { 30.0 } else { 22.0 };
-        let use_crit = crits && target.dist <= crit_range;
+        let use_crit = crits;
         let deadline = self.crit_deadline.load(Relaxed);
 
         // The click waits for the swing to recharge instead of being wasted.
@@ -1977,9 +2018,8 @@ impl Mod {
 
         if use_crit {
             let falling = self.falling();
-            let dy = f32::from_bits(self.last_dy.load(Relaxed));
-            let standing = !falling && dy.abs() < 0.03;
-            if falling && ready && aimed && now - self.last_attack.load(Relaxed) >= crit_interval {
+            let standing = host.local_player().and_then(|p| p.entity().on_ground(host)).unwrap_or(false);
+            if falling && critical_ready(host) && ready && aimed && now - self.last_attack.load(Relaxed) >= crit_interval {
                 if self.try_hit(host, &target, true) {
                     self.crit_armed.store(0, Relaxed);
                     self.last_attack.store(now, Relaxed);
@@ -1987,6 +2027,7 @@ impl Mod {
                     self.crit_fx(host, target.center);
                 }
             } else if standing
+                && !v2
                 && ready
                 && (pending || (!armed && !packetcrit))
                 && now - self.last_attack.load(Relaxed) >= crit_interval
@@ -2285,7 +2326,7 @@ impl Mod {
     /// HvH: orbit the enemy, spin the camera, land criticals on cooldown until it dies.
     fn hvh_combat(&self, host: &mut dyn ClientHost) {
         let now = self.tick_now();
-        let range = f64_of(host, "hvh_range", 4.5).clamp(2.5, 6.5);
+        let range = if on(host, "reach_on") { f64_of(host, "reach", 3.0).clamp(3.0, 6.0) } else { 3.0 };
         let Some(target) = find_target(host, range.max(4.0), false) else {
             return;
         };
@@ -2294,8 +2335,8 @@ impl Mod {
             logic::yaw_to(camera.position, target.center),
             logic::pitch_to(camera.position, target.center),
         );
-        let speed = f64_of(host, "hvh_speed", 90.0).clamp(10.0, 240.0) as f32;
-        let spin = on_mut(host, "hvh_spin");
+        let speed: f32 = 40.0;
+        let spin = false;
         let yaw = if spin {
             camera.yaw + speed
         } else {
@@ -2304,24 +2345,24 @@ impl Mod {
         let pitch = logic::step_pitch(camera.pitch, aim.1, speed.min(45.0));
         let _ = host.set_local_rotation(yaw, pitch);
 
-        let cps = f64_of(host, "hvh_cps", 14.0).clamp(1.0, 20.0);
-        let interval = ((20.0 / cps).round() as u32).max(1);
+        let interval = 1;
         let crit_interval = interval.max(3);
-        let ready = strength(host) >= 0.95;
-        let crits = on_mut(host, "hvh_crits");
+        let ready = strength(host) >= 1.0;
+        let crits = true;
         let falling = self.falling();
         let armed = self.crit_armed.load(Relaxed) == 1;
         if crits {
             // Every swing waits for the vanilla attack cooldown and a real fall,
             // so no hit is ever a weak (non-critical) one.
-            if falling && ready && now - self.last_attack.load(Relaxed) >= crit_interval {
+            if falling && critical_ready(host) && ready && now - self.last_attack.load(Relaxed) >= crit_interval {
                 if self.try_hit(host, &target, true) {
                     self.crit_armed.store(0, Relaxed);
                     self.last_attack.store(now, Relaxed);
                     self.hit_flash.store(5, Relaxed);
                     self.crit_fx(host, target.center);
                 }
-            } else if !falling && !armed && ready && now - self.last_attack.load(Relaxed) >= crit_interval {
+            } else if !on(host, "killaura_v2") && host.local_player().and_then(|p| p.entity().on_ground(host)).unwrap_or(false)
+                && (!armed || now > self.crit_deadline.load(Relaxed)) && ready && now - self.last_attack.load(Relaxed) >= crit_interval {
                 self.jump_for_crit(host);
                 self.crit_armed.store(1, Relaxed);
                 self.crit_deadline.store(now + 16, Relaxed);
@@ -2374,9 +2415,6 @@ impl Hooks for Mod {
         );
         r.register_key_mapping(
             KeyRegistration::new(TOGGLE_VISUAL, "key.keyboard.m").label("key.chapez.visualfx"),
-        );
-        r.register_key_mapping(
-            KeyRegistration::new(TOGGLE_PACKET, "key.keyboard.p").label("key.chapez.packetcrit"),
         );
         r.register_key_mapping(
             KeyRegistration::new(TOGGLE_SCAFFOLD, "key.keyboard.r").label("key.chapez.scaffold"),
@@ -2445,127 +2483,127 @@ impl Hooks for Mod {
         }
 
         let specs = [
-            SettingSpec::toggle("killaura", "Killaura", false),
-            SettingSpec::toggle("hvh", "HvH orbit", false),
-            SettingSpec::toggle("hvh_crits", "HvH criticals", true),
-            SettingSpec::toggle("hvh_spin", "HvH camera spin", true),
-            SettingSpec::toggle("hvh_bhop", "HvH bunny hop", true),
-            SettingSpec::toggle("hvh_speedhack", "HvH speedhack", true),
-            SettingSpec::toggle("criticals", "Criticals", false),
-            SettingSpec::toggle("packetcrit", "Packet criticals", false),
-            SettingSpec::toggle("fullrange", "Full Range wind leap", false),
-            SettingSpec::toggle("mace", "Mace mode", false),
-            SettingSpec::toggle("reach_on", "Reach", false),
-            SettingSpec::toggle("chatspam", "Chat crash spam", false),
-            SettingSpec::toggle("sprint", "Auto sprint", false),
-            SettingSpec::toggle("spider", "Spider", false),
-            SettingSpec::toggle("safewalk", "Safe walk", false),
-            SettingSpec::toggle("scaffold", "Scaffold", false),
-            SettingSpec::toggle("bridge_walk", "Bridge auto walk", true),
-            SettingSpec::toggle("housebuilder", "House Builder", false),
-            SettingSpec::range("build_rate", "Build blocks per second", 1.0, 20.0, 1.0, 20.0),
-            SettingSpec::toggle("fly", "Fly", false),
-            SettingSpec::toggle("fly_air", "Fly air control", true),
-            SettingSpec::toggle("speedhack", "Speedhack", false),
-            SettingSpec::toggle("esp", "Player ESP", false),
-            SettingSpec::toggle("esp3d", "3D player ESP", false),
-            SettingSpec::toggle("tracers", "Tracers", false),
-            SettingSpec::toggle("targethud", "Target HUD", false),
-            SettingSpec::toggle("hitsound", "Hit sound", true),
-            SettingSpec::toggle("watermark", "Watermark", true),
-            SettingSpec::toggle("hud", "HUD", true),
-            SettingSpec::toggle("esp_box", "ESP box", true),
-            SettingSpec::toggle("esp_hp", "ESP health", true),
-            SettingSpec::toggle("esp_name", "ESP names", true),
-            SettingSpec::toggle("esp3d_fill", "3D ESP glass fill", true),
-            SettingSpec::toggle("esp3d_hp", "3D ESP health bar", true),
-            SettingSpec::toggle("sword", "Custom sword model", true),
-            SettingSpec::toggle("critfx", "Critical hit effects", true),
-            SettingSpec::toggle("critfx_ring", "Critical impact ring", true),
-            SettingSpec::toggle("visualfx", "Visual effects", true),
-            SettingSpec::toggle("visualfx_marker", "Hitmarker", true),
-            SettingSpec::toggle("visualfx_ring", "Target ring", true),
-            SettingSpec::toggle("noclip", "Freecam through walls", true),
-            SettingSpec::toggle("fpsboost", "FPS Boost (slower ESP refresh)", false),
-            SettingSpec::toggle("zoom", "Smooth zoom (hold)", true),
-            SettingSpec::toggle("staticfov", "Static FOV", false),
-            SettingSpec::toggle("clearfog", "Clear fog (water/lava)", false),
-            SettingSpec::toggle("xhair", "Custom crosshair", false),
-            SettingSpec::toggle("blockoverlay", "Block overlay", false),
-            SettingSpec::toggle("trails", "Player trails", false),
-            SettingSpec::toggle("keystrokes", "Keystrokes HUD", false),
-            SettingSpec::toggle("cps", "CPS counter", false),
-            SettingSpec::toggle("potionhud", "Potion status HUD", false),
-            SettingSpec::toggle("killeffect", "Kill effect", false),
-            SettingSpec::choice("killeffect_style", "Kill effect style", ["SPARKS", "FIREWORK"], 0),
-            SettingSpec::toggle("glow", "Glow ESP (player outline)", false),
-            SettingSpec::toggle("lowfire", "Low fire (small overlay)", false),
-            SettingSpec::toggle("clearwater", "Clear water overlay", false),
-            SettingSpec::toggle("armorhud", "Armor status HUD", false),
-            SettingSpec::toggle("cosmetics", "Cape / Wings / Halo", false),
-            SettingSpec::choice("cosmetic_style", "Cosmetic style", ["CAPE", "WINGS", "HALO"], 0),
-            SettingSpec::choice("trail_style", "Trail style", ["DOTS", "LINE"], 0),
-            SettingSpec::range("speed", "Freecam speed", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP, fc::DEFAULT_SPEED),
-            SettingSpec::range("ka_range", "Killaura range", 2.5, 6.0, 0.1, 4.2),
-            SettingSpec::range("ka_cps", "Killaura CPS", 1.0, 20.0, 1.0, 12.0),
-            SettingSpec::range("ka_speed", "Killaura aim speed", 5.0, 180.0, 5.0, 40.0),
-            SettingSpec::range("hvh_range", "HvH range", 2.5, 6.5, 0.1, 4.5),
-            SettingSpec::range("hvh_radius", "HvH orbit radius", 1.0, 4.5, 0.1, 2.4),
-            SettingSpec::range("hvh_speed", "HvH spin speed", 10.0, 240.0, 5.0, 90.0),
-            SettingSpec::range("hvh_cps", "HvH clicks per second", 1.0, 20.0, 1.0, 14.0),
-            SettingSpec::range("crit_range", "Criticals range", 1.5, 6.0, 0.1, 3.0),
-            SettingSpec::range("mace_range", "Mace engage range", 4.0, 24.0, 1.0, 16.0),
-            SettingSpec::range("mace_cps", "Mace clicks per second", 1.0, 20.0, 1.0, 14.0),
-            SettingSpec::range("chat_rate", "Chat spam per second", 1.0, 10.0, 1.0, 4.0),
-            SettingSpec::range("fr_range", "Full Range engage range", 8.0, 64.0, 1.0, 32.0),
-            SettingSpec::range("fr_height", "Full Range wind leap height", 2.0, 8.0, 0.5, 4.0),
-            SettingSpec::range("reach", "Attack reach", 3.0, 6.0, 0.1, 4.0),
-            SettingSpec::range("esp_range", "ESP range", 8.0, 64.0, 4.0, 32.0),
-            SettingSpec::range("esp3d_range", "3D ESP range", 8.0, 96.0, 4.0, 48.0),
-            SettingSpec::range("tracer_range", "Tracer range", 16.0, 512.0, 8.0, 128.0),
-            SettingSpec::range("zoom_factor", "Zoom factor", 1.5, 8.0, 0.5, 3.0),
-            SettingSpec::range("fov_lock", "Static FOV", 30.0, 110.0, 5.0, 70.0),
-            SettingSpec::range("xhair_size", "Crosshair size", 1.0, 12.0, 1.0, 4.0),
-            SettingSpec::range("xhair_gap", "Crosshair gap", 0.0, 8.0, 1.0, 2.0),
-            SettingSpec::choice("xhair_style", "Crosshair style", ["CROSS", "DOT", "CIRCLE"], 0),
-            SettingSpec::range("fly_speed", "Fly speed", 1.0, 6.0, 0.1, 2.2),
-            SettingSpec::range("speed_mult", "Speedhack multiplier", 1.0, 4.0, 0.05, 1.45),
-            SettingSpec::range("critfx_count", "Crit particles", 4.0, 24.0, 1.0, 12.0),
-            SettingSpec::range("hs_volume", "Hit sound volume", 0.0, 1.0, 0.05, 0.7),
-            SettingSpec::range("hs_pitch", "Hit sound pitch", 0.8, 1.2, 0.05, 1.0),
-            SettingSpec::choice("esp_targets", "ESP shows", ["PLAYERS ONLY", "PLAYERS + MOBS"], 0),
-            SettingSpec::choice("ka_rot", "Killaura rotation", ["INSTANT", "SMOOTH", "SPIN"], 1),
-            SettingSpec::choice("sword_style", "Sword style", ["NEON", "GOLD", "BLOOD"], 0),
-            SettingSpec::choice("accent", "Accent", ["CYAN", "VIOLET", "ACID"], 0),
-            SettingSpec::toggle("freelook", "Freelook (hold F6)", false),
-            SettingSpec::toggle("clearlava", "Clear lava fog", false),
-            SettingSpec::toggle("guiblur", "Menu and inventory blur", true),
-            SettingSpec::toggle("particles", "Custom hit particles", false),
-            SettingSpec::toggle("modulelist", "Active module list", true),
-            SettingSpec::toggle("scoreboard", "Hide scoreboard sidebar", false),
-            SettingSpec::toggle("nickswitcher", "Local display-name alias", false),
-            SettingSpec::toggle("xhair_outline", "Crosshair outline", true),
-            SettingSpec::toggle("xhair_dot", "Crosshair center dot", true),
-            SettingSpec::toggle("xhair_dynamic", "Dynamic crosshair gap", true),
-            SettingSpec::toggle("hud_ping", "HUD server ping", true),
-            SettingSpec::toggle("hud_coords", "HUD coordinates", true),
-            SettingSpec::toggle("hud_facing", "HUD compass", true),
-            SettingSpec::toggle("armor_hands", "Equipment HUD hands", true),
-            SettingSpec::toggle("trail_moving", "Trails only while moving", true),
-            SettingSpec::range("xhair_width", "Crosshair thickness", 1.0, 4.0, 0.5, 1.0),
-            SettingSpec::range("xhair_r", "Crosshair red", 0.0, 255.0, 1.0, 255.0),
-            SettingSpec::range("xhair_g", "Crosshair green", 0.0, 255.0, 1.0, 255.0),
-            SettingSpec::range("xhair_b", "Crosshair blue", 0.0, 255.0, 1.0, 255.0),
-            SettingSpec::range("xhair_alpha", "Crosshair opacity", 5.0, 100.0, 5.0, 100.0),
-            SettingSpec::range("block_width", "Block outline thickness", 1.0, 5.0, 0.5, 2.5),
-            SettingSpec::range("block_fill", "Block fill opacity", 0.0, 60.0, 2.0, 12.0),
-            SettingSpec::range("particle_mult", "Particle multiplier", 1.0, 5.0, 0.5, 2.0),
-            SettingSpec::range("particle_scale", "Dust particle size", 0.2, 2.0, 0.1, 0.8),
-            SettingSpec::range("freelook_distance", "Freelook distance", 1.0, 6.0, 0.5, 4.0),
-            SettingSpec::choice("xhair_color", "Crosshair color source", ["ACCENT", "RGB"], 0),
-            SettingSpec::choice("block_color", "Block overlay color", ["ACCENT", "WHITE", "RED", "GREEN"], 0),
-            SettingSpec::choice("particle_style", "Custom particle type", ["CRIT", "SHARP", "DUST"], 0),
-            SettingSpec::choice("nick_style", "Display nickname", ["STEVE", "ALEX", "NOTCH", "HEROBRINE"], 0),
+            SettingSpec::toggle("killaura", "Килаура", false),
+            SettingSpec::toggle("killaura_v2", "Килаура V2 (без прыжка)", false),
+            SettingSpec::toggle("automine", "Автодобыча алмазов", false),
+            SettingSpec::toggle("hvh", "ХвХ: орбита", false),
+
+
+
+
+            SettingSpec::toggle("criticals", "Крит V1", false),
+
+            SettingSpec::toggle("fullrange", "Дальний рывок", false),
+            SettingSpec::toggle("mace", "Булава", false),
+            SettingSpec::toggle("reach_on", "Дальность удара", false),
+            SettingSpec::toggle("chatspam", "Сообщения в чат", false),
+            SettingSpec::toggle("sprint", "Автобег", false),
+            SettingSpec::toggle("spider", "Паук", false),
+            SettingSpec::toggle("safewalk", "Защита от падения", false),
+            SettingSpec::toggle("scaffold", "Автомост", false),
+            SettingSpec::toggle("bridge_walk", "Автоходьба по мосту", true),
+            SettingSpec::toggle("housebuilder", "Постройка дома", false),
+            SettingSpec::range("build_rate", "Блоков в секунду", 1.0, 20.0, 1.0, 20.0),
+            SettingSpec::toggle("fly", "Полёт", false),
+            SettingSpec::toggle("fly_air", "Управление полётом", true),
+            SettingSpec::toggle("speedhack", "Ускорение", false),
+            SettingSpec::toggle("esp", "Подсветка игроков", false),
+            SettingSpec::toggle("esp3d", "Объёмные рамки", false),
+            SettingSpec::toggle("tracers", "Линии к игрокам", false),
+            SettingSpec::toggle("targethud", "Информация о цели", false),
+            SettingSpec::toggle("hitsound", "Звук удара", true),
+            SettingSpec::toggle("watermark", "Логотип", true),
+            SettingSpec::toggle("hud", "Информация", true),
+            SettingSpec::toggle("esp_box", "Рамки игроков", true),
+            SettingSpec::toggle("esp_hp", "Здоровье игроков", true),
+            SettingSpec::toggle("esp_name", "Имена игроков", true),
+            SettingSpec::toggle("esp3d_fill", "Заливка объёмных рамок", true),
+            SettingSpec::toggle("esp3d_hp", "Полоса здоровья", true),
+            SettingSpec::toggle("sword", "Модель меча", true),
+            SettingSpec::toggle("critfx", "Эффекты крита", true),
+            SettingSpec::toggle("critfx_ring", "Кольцо крита", true),
+            SettingSpec::toggle("visualfx", "Эффекты боя", true),
+            SettingSpec::toggle("visualfx_marker", "Метка попадания", true),
+            SettingSpec::toggle("visualfx_ring", "Кольцо цели", true),
+            SettingSpec::toggle("noclip", "Сквозь стены", true),
+            SettingSpec::toggle("fpsboost", "Оптимизация", false),
+            SettingSpec::toggle("zoom", "Приближение", true),
+            SettingSpec::toggle("staticfov", "Постоянный угол обзора", false),
+            SettingSpec::toggle("clearfog", "Без тумана", false),
+            SettingSpec::toggle("xhair", "Настройка прицела", false),
+            SettingSpec::toggle("blockoverlay", "Выделение блока", false),
+            SettingSpec::toggle("trails", "Следы", false),
+            SettingSpec::toggle("keystrokes", "Нажатия клавиш", false),
+            SettingSpec::toggle("cps", "Счётчик кликов", false),
+            SettingSpec::toggle("potionhud", "Эффекты зелий", false),
+            SettingSpec::toggle("killeffect", "Эффекты убийства", false),
+            SettingSpec::choice("killeffect_style", "Стиль убийства", ["ИСКРЫ", "ФЕЙЕРВЕРК"], 0),
+            SettingSpec::toggle("glow", "Светящиеся контуры", false),
+            SettingSpec::toggle("lowfire", "Низкий огонь", false),
+            SettingSpec::toggle("clearwater", "Прозрачная вода", false),
+            SettingSpec::toggle("armorhud", "Снаряжение", false),
+            SettingSpec::toggle("cosmetics", "Плащ и крылья", false),
+            SettingSpec::choice("cosmetic_style", "Стиль косметики", ["ПЛАЩ", "КРЫЛЬЯ", "НИМБ"], 0),
+            SettingSpec::choice("trail_style", "Стиль следа", ["ТОЧКИ", "ЛИНИЯ"], 0),
+            SettingSpec::range("speed", "Скорость камеры", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP, fc::DEFAULT_SPEED),
+            SettingSpec::range("ka_range", "Дальность килауры", 2.5, 6.0, 0.1, 4.2),
+
+
+
+
+
+            SettingSpec::range("mace_range", "Дальность булавы", 4.0, 24.0, 1.0, 16.0),
+            SettingSpec::range("mace_cps", "Частота ударов булавой", 1.0, 20.0, 1.0, 14.0),
+            SettingSpec::range("chat_rate", "Сообщений в секунду", 1.0, 10.0, 1.0, 4.0),
+            SettingSpec::range("fr_range", "Дальность сближения", 8.0, 64.0, 1.0, 32.0),
+            SettingSpec::range("fr_height", "Высота рывка", 2.0, 8.0, 0.5, 4.0),
+            SettingSpec::range("reach", "Дальность удара", 3.0, 6.0, 0.1, 4.0),
+            SettingSpec::range("esp_range", "Дальность подсветки", 8.0, 64.0, 4.0, 32.0),
+            SettingSpec::range("esp3d_range", "Дальность рамок", 8.0, 96.0, 4.0, 48.0),
+            SettingSpec::range("tracer_range", "Дальность линий", 16.0, 512.0, 8.0, 128.0),
+            SettingSpec::range("zoom_factor", "Приближение", 1.5, 8.0, 0.5, 3.0),
+            SettingSpec::range("fov_lock", "Угол обзора", 30.0, 110.0, 5.0, 70.0),
+            SettingSpec::range("xhair_size", "Размер прицела", 1.0, 12.0, 1.0, 4.0),
+            SettingSpec::range("xhair_gap", "Отступ прицела", 0.0, 8.0, 1.0, 2.0),
+            SettingSpec::choice("xhair_style", "Форма прицела", ["КРЕСТ", "ТОЧКА", "КРУГ"], 0),
+            SettingSpec::range("fly_speed", "Скорость полёта", 1.0, 6.0, 0.1, 2.2),
+            SettingSpec::range("speed_mult", "Множитель скорости", 1.0, 4.0, 0.05, 1.45),
+            SettingSpec::range("critfx_count", "Частиц крита", 4.0, 24.0, 1.0, 12.0),
+            SettingSpec::range("hs_volume", "Громкость удара", 0.0, 1.0, 0.05, 0.7),
+            SettingSpec::range("hs_pitch", "Тон удара", 0.8, 1.2, 0.05, 1.0),
+            SettingSpec::choice("esp_targets", "Кого подсвечивать", ["ТОЛЬКО ИГРОКИ", "ИГРОКИ И МОБЫ"], 0),
+
+            SettingSpec::choice("sword_style", "Стиль меча", ["НЕОН", "ЗОЛОТО", "КРОВЬ"], 0),
+            SettingSpec::choice("accent", "Основной цвет", ["ГОЛУБОЙ", "ФИОЛЕТОВЫЙ", "ЛАЙМ"], 0),
+            SettingSpec::toggle("freelook", "Обзор от третьего лица", false),
+            SettingSpec::toggle("clearlava", "Без тумана лавы", false),
+            SettingSpec::toggle("guiblur", "Размытие меню", true),
+            SettingSpec::toggle("particles", "Частицы удара", false),
+            SettingSpec::toggle("modulelist", "Активные функции", true),
+            SettingSpec::toggle("scoreboard", "Скрыть таблицу", false),
+            SettingSpec::toggle("nickswitcher", "Смена ника", false),
+            SettingSpec::toggle("xhair_outline", "Обводка прицела", true),
+            SettingSpec::toggle("xhair_dot", "Точка в центре", true),
+            SettingSpec::toggle("xhair_dynamic", "Динамический отступ", true),
+            SettingSpec::toggle("hud_ping", "Пинг сервера", true),
+            SettingSpec::toggle("hud_coords", "Координаты", true),
+            SettingSpec::toggle("hud_facing", "Направление", true),
+            SettingSpec::toggle("armor_hands", "Предметы в руках", true),
+            SettingSpec::toggle("trail_moving", "След только в движении", true),
+            SettingSpec::range("xhair_width", "Толщина прицела", 1.0, 4.0, 0.5, 1.0),
+            SettingSpec::range("xhair_r", "Красный", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::range("xhair_g", "Зелёный", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::range("xhair_b", "Синий", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::range("xhair_alpha", "Непрозрачность прицела", 5.0, 100.0, 5.0, 100.0),
+            SettingSpec::range("block_width", "Толщина контура блока", 1.0, 5.0, 0.5, 2.5),
+            SettingSpec::range("block_fill", "Заливка блока", 0.0, 60.0, 2.0, 12.0),
+            SettingSpec::range("particle_mult", "Количество частиц", 1.0, 5.0, 0.5, 2.0),
+            SettingSpec::range("particle_scale", "Размер частиц", 0.2, 2.0, 0.1, 0.8),
+            SettingSpec::range("freelook_distance", "Расстояние обзора", 1.0, 6.0, 0.5, 4.0),
+            SettingSpec::choice("xhair_color", "Цвет прицела", ["ОСНОВНОЙ", "RGB"], 0),
+            SettingSpec::choice("block_color", "Цвет блока", ["ОСНОВНОЙ", "БЕЛЫЙ", "КРАСНЫЙ", "ЗЕЛЁНЫЙ"], 0),
+            SettingSpec::choice("particle_style", "Стиль частиц", ["КРИТ", "ИСКРЫ", "ПЫЛЬ"], 0),
+            SettingSpec::choice("nick_style", "Отображаемый ник", ["STEVE", "ALEX", "NOTCH", "HEROBRINE"], 0),
         ];
         for spec in specs {
             if let Err(error) = r.register_setting(spec) {
@@ -2608,6 +2646,8 @@ impl Hooks for Mod {
         }
         self.update_freelook(host);
         self.update_hit_effects(host);
+        let mine_enabled = on(host, "automine") && !self.menu.load(Relaxed) && !fc::active() && perspective::view().is_none();
+        self.mining.lock().unwrap_or_else(|p| p.into_inner()).tick(host, mine_enabled);
         let local_position = host.local_player().and_then(|player| player.entity().position(host));
         {
             let mut previous = self.visual_position.lock().unwrap_or_else(|p| p.into_inner());
@@ -2785,12 +2825,6 @@ impl Hooks for Mod {
             set_on(host, "visualfx", next);
             play_ui(host, "minecraft:ui.button.click");
         }
-        while host.consume_click(ID, TOGGLE_PACKET) {
-            let next = !on_mut(host, "packetcrit");
-            set_on(host, "packetcrit", next);
-            self.packet_pending.store(0, Relaxed);
-            play_ui(host, "minecraft:ui.button.click");
-        }
         while host.consume_click(ID, TOGGLE_SCAFFOLD) {
             let next = !on_mut(host, "scaffold");
             set_on(host, "scaffold", next);
@@ -2913,6 +2947,11 @@ impl Hooks for Mod {
     }
 
     fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent) {
+        if host.playing() && on(host, "automine") && !self.menu.load(Relaxed) && !fc::active() && perspective::view().is_none()
+            && host.observed_screen_id().is_none() {
+            self.mining.lock().unwrap_or_else(|p| p.into_inner()).movement(event);
+            return;
+        }
         if fc::active() {
             event.forward = 0.0;
             event.strafe = 0.0;
@@ -3019,7 +3058,7 @@ impl Hooks for Mod {
         }
         // HvH orbit: run circles around the nearest enemy, camera spinning.
         if on(host, "hvh") && host.mod_screen().is_none() {
-            let range = f64_of(host, "hvh_range", 4.5).clamp(2.5, 6.5);
+            let range = if on(host, "reach_on") { f64_of(host, "reach", 3.0).clamp(3.0, 6.0) } else { 3.0 };
             let Some(camera) = host.camera() else { return };
             let Some(target) = find_target(host, range.max(4.0), false) else { return };
             let me = camera.position;
@@ -3028,7 +3067,7 @@ impl Hooks for Mod {
             let dist = (dx * dx + dz * dz).sqrt().max(0.001);
             let ux = dx / dist;
             let uz = dz / dist;
-            let radius = f64_of(host, "hvh_radius", 2.4).clamp(1.0, 4.5);
+            let radius = (range - 0.8).clamp(1.2, 2.4);
             let tangent = [-uz, ux];
             let radial = ((dist - radius) * 0.9).clamp(-1.0, 1.0);
             let mut mx = tangent[0] + ux * radial;
@@ -3040,20 +3079,12 @@ impl Hooks for Mod {
             let right = [look[2], 0.0, -look[0]];
             event.forward = (mx * look[0] + mz * look[2]) as f32;
             event.strafe = (mx * right[0] + mz * right[2]) as f32;
-            event.jump = on(host, "hvh_bhop") || event.jump;
             event.sneak = false;
-            event.sprint = true;
-            if on(host, "hvh_crits")
-                && (self.crit_armed.load(Relaxed) == 1 || self.falling())
-            {
-                event.sprint = false;
-            }
+            event.sprint = false;
             return;
         }
         // Critical hits need the player not to sprint.
-        if on(host, "criticals")
-            && (self.crit_armed.load(Relaxed) == 1 || self.falling())
-        {
+        if on(host, "criticals") || on(host, "killaura") || on(host, "killaura_v2") {
             event.sprint = false;
         }
         if event.forward > 0.0 {
@@ -3129,13 +3160,13 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let crits = on_mut(host, "criticals");
-        let packetcrit = on_mut(host, "packetcrit");
-        let ka = on_mut(host, "killaura");
+        let packetcrit = false;
+        let ka = on_mut(host, "killaura") || on_mut(host, "killaura_v2");
         let hvh = on_mut(host, "hvh");
         let fullrange = on_mut(host, "fullrange");
         let mace = on_mut(host, "mace");
         let reach_on = on_mut(host, "reach_on");
-        if !(crits || packetcrit || ka || hvh || fullrange || mace) {
+        if !(crits || packetcrit || ka || hvh || fullrange || mace || reach_on) {
             self.watch_targets(host, event.targets);
             return Flow::Continue;
         }
@@ -3149,11 +3180,42 @@ impl Hooks for Mod {
         } else {
             0.0
         };
+        if reach_on && !(crits || ka || hvh || fullrange || mace) {
+            if let (Some(camera), Some(player)) = (host.camera(), host.local_player()) {
+                let eye = camera.position;
+                let direction = logic::look_vector(camera.yaw, camera.pitch);
+                let limit = host.raycast(reach as f32).map(|hit|
+                    logic::distance(eye, [hit.x, hit.y, hit.z])).unwrap_or(reach).min(reach);
+                if let Some(level) = player.level(host) {
+                    let min = eye.map(|v| v - reach);
+                    let max = eye.map(|v| v + reach);
+                    let mut nearest = limit;
+                    let mut selected = None;
+                    for entity in level.entities_in(host, min, max).unwrap_or_default() {
+                        if entity == player.entity() || skip_kind(host, entity) || host.living(entity).is_none() { continue; }
+                        let Some(bounds) = entity.bounding_box(host) else { continue };
+                        if let Some(distance) = logic::ray_box(eye, direction, Aabb::from_corners(bounds[0], bounds[1]), nearest) {
+                            nearest = distance;
+                            selected = Some(entity);
+                        }
+                    }
+                    if let Some(entity) = selected {
+                        event.targets.clear();
+                        event.targets.push(entity);
+                    }
+                }
+            }
+            self.watch_targets(host, event.targets);
+            return Flow::Continue;
+        }
+        if (ka || crits || hvh) && (strength(host) < 1.0 || !self.falling() || !critical_ready(host)) {
+            return Flow::Cancel;
+        }
         let target = {
             let range = if fullrange || mace {
                 f64_of(host, "reach", 4.5).clamp(3.0, 8.0)
             } else if hvh {
-                f64_of(host, "hvh_range", 4.5).clamp(3.0, 6.5)
+                if reach_on { reach } else { 3.0 }
             } else if crits || packetcrit {
                 f64_of(host, "crit_range", 3.0).clamp(3.0, 6.5)
             } else {
@@ -3166,6 +3228,17 @@ impl Hooks for Mod {
             self.watch_targets(host, event.targets);
             return Flow::Continue;
         };
+        if let (Some(camera), Some(bounds)) = (host.camera(), target.entity.bounding_box(host)) {
+            let range = if reach_on { reach } else { 3.0 };
+            let blocked = host.raycast(range as f32).map(|hit|
+                logic::distance(camera.position, [hit.x, hit.y, hit.z])).unwrap_or(range).min(range);
+            if logic::ray_box(camera.position, logic::look_vector(camera.yaw, camera.pitch),
+                Aabb::from_corners(bounds[0], bounds[1]), blocked).is_none() {
+                return Flow::Cancel;
+            }
+        } else {
+            return Flow::Cancel;
+        }
         // Packet criticals: the player's own click is held back, the client
         // hops and re-issues the hit at the fall apex, so the server scores a
         // real critical without any invented position packets.
@@ -3213,6 +3286,17 @@ impl Hooks for Mod {
         }
         if host.playing() && !event.gui_hidden && !self.menu.load(Relaxed) {
             self.draw_hud(host, &mut *event.batch);
+            let [w, h] = event.batch.size();
+            let mut labels = self.damage_labels.lock().unwrap_or_else(|p| p.into_inner());
+            labels.retain(|label| self.tick_now().wrapping_sub(label.since) < 24);
+            for label in labels.iter() {
+                let age = self.tick_now().wrapping_sub(label.since) as f64;
+                if let Some(p) = host.project([label.at[0], label.at[1] + age * 0.025, label.at[2]]) {
+                    let text = format!("{}−{:.1} ♥", if label.critical { "КРИТ " } else { "" }, label.hearts);
+                    event.batch.text(&text, [(p[0] + 1.0) * 0.5 * w as f32,
+                        (1.0 - p[1]) * 0.5 * h as f32], WARN, true);
+                }
+            }
         }
     }
 
@@ -3547,7 +3631,7 @@ impl Hooks for Mod {
                     host.set_setting(ID, k, &next.to_string());
                 }
                 Ctl::Button(label) => {
-                    if *label == "LOAD SLOT" { self.toggle_module(host, key); }
+                    if *label == "ЗАГРУЗИТЬ ПРОФИЛЬ" { self.toggle_module(host, key); }
                     else { self.run_config_action(host, key); }
                 }
                 Ctl::Info(_, _) => {}
@@ -3939,7 +4023,7 @@ impl Mod {
             if on(host, "hud_coords") { menu::text_fit(batch, &coords, [14.0, 36.0], width - 16.0, TXT2); }
             if on(host, "criticals") || on(host, "killaura") || on(host, "hvh") {
                 let ready = strength(host) >= 0.95;
-                let tag = if ready { "CRIT READY" } else { "COOLDOWN" };
+                let tag = if ready { "КРИТ ГОТОВ" } else { "ПЕРЕЗАРЯДКА" };
                 let col = if ready { GOOD } else { TXT3 };
                 let ww = batch.text_width(tag);
                 batch.text(tag, [w - ww - 6.0, 6.0], col, true);
@@ -3949,7 +4033,7 @@ impl Mod {
         // Active module list, right side.
         let mut active: Vec<(&str, &str)> = Vec::new();
         if fc::active() {
-            active.push(("Freecam", "U"));
+            active.push(("Свободная камера", "U"));
         }
         for cat_i in 0..CONFIG_CAT {
             for def in mods(cat_i) {
@@ -4031,7 +4115,7 @@ impl Mod {
                 }
             }
             if on(host, "armor_hands") {
-                for (label, hand) in [("MAIN", Hand::Main), ("OFF", Hand::Off)] {
+                for (label, hand) in [("MAIN", Hand::Main), ("ВЫКЛ", Hand::Off)] {
                     if let Some(stack) = living.hand_item(host, hand) {
                         if stack.count() > 0 && stack.item().id(host) != "minecraft:air" { equipment.push((label, stack)); }
                     }
@@ -4512,7 +4596,7 @@ impl Mod {
         // Header.
         tracked(batch, l.x + PAD + 3.0, l.y + 13.0, "CHAPEZ", TXT, 1.0);
         let tx = l.x + PAD + tracked_w(batch, "CHAPEZ", 1.0) + 5.0;
-        batch.text("VISUALS", [tx + 3.0, l.y + 13.0], accent, false);
+        batch.text("ВИЗУАЛ", [tx + 3.0, l.y + 13.0], accent, false);
         if l.w > 430.0 { batch.text("HORIZON 26.3 / v3.0", [l.x + l.w - 195.0, l.y + 14.0], TXT2, false); }
         for i in 0..3 {
             let r = accent_rect(l, i);
@@ -4554,8 +4638,8 @@ impl Mod {
         let hint_y = cat_rect(l, CATS.len() - 1)[1] + 34.0;
         if hint_y + 40.0 < l.y + l.h - 14.0 {
             batch.text("ALT / ESC", [l.x + PAD + 8.0, hint_y], TXT3, false);
-            batch.text("Close menu", [l.x + PAD + 8.0, hint_y + 12.0], TXT2, false);
-            batch.text("Wheel to scroll", [l.x + PAD + 8.0, hint_y + 32.0], TXT3, false);
+            batch.text("Закрыть меню", [l.x + PAD + 8.0, hint_y + 12.0], TXT2, false);
+            batch.text("Прокрутка колёсиком", [l.x + PAD + 8.0, hint_y + 32.0], TXT3, false);
         }
 
         // Module list + divider.
@@ -4590,7 +4674,7 @@ impl Mod {
         batch.fill([l.rx - GAP * 0.5, l.body_y, 1.0, l.body_h], LINE);
         let is_action = cat == CONFIG_CAT || module.key == "sdk_info";
         menu::text_fit(batch, module.label, [l.rx + 10.0, l.body_y + 6.0], l.right_w - if is_action { 20.0 } else { 55.0 }, TXT);
-        let status = if is_action { "DETAILS" } else if self.module_on(host, module.key) { "ENABLED" } else { "DISABLED" };
+        let status = if is_action { "ПОДРОБНОСТИ" } else if self.module_on(host, module.key) { "ВКЛЮЧЕНО" } else { "ВЫКЛЮЧЕНО" };
         batch.text(status, [l.rx + 10.0, l.body_y + 20.0], if self.module_on(host, module.key) { accent } else { TXT3 }, false);
         if !is_action { self.ui_switch(batch, big_switch(l), module.key, self.module_on(host, module.key), accent); }
         let preview = module.key == "xhair";
@@ -4659,7 +4743,7 @@ impl Mod {
                 }
             }
         }
-        if ctls.is_empty() { wrapped_text(batch, "Ready to use. Toggle above or save your setup in Configs.", [l.rx + 11.0, ctl_area(l)[1] + 4.0], l.right_w - 22.0, TXT3, 4); }
+        if ctls.is_empty() { wrapped_text(batch, "Готово. Включите функцию или сохраните настройки в профиле.", [l.rx + 11.0, ctl_area(l)[1] + 4.0], l.right_w - 22.0, TXT3, 4); }
         if clipped { let _ = batch.pop_clip(); }
         menu::scrollbar(batch, [l.rx + l.right_w - 3.0, ctl_area(l)[1], 2.0, ctl_area(l)[3]], ctl_start, ctls.len(), visible_controls(l), accent);
 
@@ -4681,12 +4765,12 @@ impl Mod {
         // Footer.
         let fy = l.y + l.h - 11.0;
         batch.fill([l.x + PAD, fy - 4.0, l.w - 2.0 * PAD, 1.0], LINE);
-        let hint = "ALT close   TAB category   UP/DOWN module   PGUP/PGDN setting   Wheel scroll";
+        let hint = "ALT закрыть   TAB раздел   ↑/↓ функция   PGUP/PGDN настройка   Колёсико прокрутка";
         let hw = batch.text_width(hint);
         if hw < l.w - 2.0 * PAD {
             batch.text(hint, [l.x + (l.w - hw) * 0.5, fy], TXT3, false);
         } else {
-            menu::text_fit(batch, "ALT close / TAB category / Wheel scroll", [l.x + PAD, fy], l.w - 2.0 * PAD, TXT2);
+            menu::text_fit(batch, "ALT закрыть / TAB раздел / Колёсико прокрутка", [l.x + PAD, fy], l.w - 2.0 * PAD, TXT2);
         }
         let _ = (accent, sel);
     }

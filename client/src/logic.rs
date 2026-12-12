@@ -94,6 +94,33 @@ pub fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
+/// First intersection of a unit ray with an entity box, limited by reach.
+pub fn ray_box(origin: [f64; 3], direction: [f64; 3], bounds: Aabb, reach: f64) -> Option<f64> {
+    let mut near: f64 = 0.0;
+    let mut far = reach;
+    for axis in 0..3 {
+        if direction[axis].abs() < 1e-9 {
+            if origin[axis] < bounds.min[axis] || origin[axis] > bounds.max[axis] { return None; }
+        } else {
+            let a = (bounds.min[axis] - origin[axis]) / direction[axis];
+            let b = (bounds.max[axis] - origin[axis]) / direction[axis];
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if near > far { return None; }
+        }
+    }
+    Some(near)
+}
+
+#[test]
+fn reach_ray_respects_direction_distance_and_box_edges() {
+    let bounds = Aabb::from_corners([-0.3, 0.0, 3.0], [0.3, 1.8, 3.6]);
+    assert_eq!(ray_box([0.0, 1.6, 0.0], [0.0, 0.0, 1.0], bounds, 3.0), Some(3.0));
+    assert_eq!(ray_box([0.0, 1.6, 0.0], [0.0, 0.0, 1.0], bounds, 2.9), None);
+    assert_eq!(ray_box([0.4, 1.6, 0.0], [0.0, 0.0, 1.0], bounds, 6.0), None);
+    assert_eq!(ray_box([0.0, 1.6, 0.0], [0.0, 0.0, -1.0], bounds, 6.0), None);
+}
+
 pub fn horizontal_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = b[0] - a[0];
     let dz = b[2] - a[2];
