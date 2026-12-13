@@ -55,6 +55,15 @@ pub struct BuildState {
     pub anchor: Option<Pos>,
     pub pending: Vec<(Pos, u32)>,
     pub next_tick: u32,
+    /// V2 scaffold: aim drift that is regenerated every few ticks, in degrees.
+    pub noise: [f32; 2],
+    pub noise_tick: u32,
+    /// The tick the next client-side click is allowed on.
+    pub next_click: u32,
+    /// Feet position of the previous tick, for tower detection.
+    pub last_feet: Option<[f64; 3]>,
+    /// xorshift state for click and aim jitter; zero reseeds from the tick.
+    pub rng: u64,
 }
 
 #[cfg(test)]

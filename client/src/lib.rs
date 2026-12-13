@@ -492,6 +492,21 @@ fn f64_of(host: &dyn ClientHost, key: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// A cheap xorshift draw in 0..1 for scaffold jitter. The state lives in the
+/// build state so the sequence survives between ticks.
+fn scaffold_random(now: u32, state: &mut building::BuildState) -> f32 {
+    if state.rng == 0 {
+        state.rng = 0x9e37_79b9_7f4a_7c15 ^ u64::from(now).wrapping_mul(0x2545_f491_4f6c_dd1d);
+        if state.rng == 0 { state.rng = 0x1234_5678_9abc_def1; }
+    }
+    let mut x = state.rng;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    state.rng = x;
+    ((x >> 40) as f32) / ((1u64 << 24) as f32)
+}
+
 fn fmt_step(value: f64, step: f64) -> String {
     if step < 1.0 {
         format!("{value:.2}")
@@ -530,7 +545,7 @@ const CFG_TOGGLES: &[&str] = &[
 ];
 const CFG_RANGES: &[&str] = &[
     "chest_radius",
-    "build_rate",
+    "build_rate", "scaffold_cps", "scaffold_noise",
     "speed", "ka_range", "ka_speed", "ka_noise", "ka_cps", "hvh_range", "hvh_radius",
     "hvh_speed", "hvh_cps", "crit_range", "mace_range", "mace_cps", "chat_rate",
     "esp_range", "esp3d_range", "tracer_range", "fly_speed", "speed_mult", "critfx_count",
@@ -539,13 +554,14 @@ const CFG_RANGES: &[&str] = &[
     "xhair_width", "xhair_r", "xhair_g", "xhair_b", "xhair_alpha",
     "block_width", "block_fill", "particle_mult", "particle_scale", "freelook_distance",
 ];
-const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "particle_style", "nick_style", "ka_version"];
+const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "particle_style", "nick_style", "ka_version", "scaffold_ver"];
 
 /// Values every built-in default setting sits at. `preset_reset` writes these
 /// back so a reset really returns the mod to a fresh install.
 const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("chestfinder", "false"), ("chest_radius", "1000"),
     ("bridge_walk", "true"), ("build_rate", "20"),
+    ("scaffold_ver", "1"), ("scaffold_cps", "14"), ("scaffold_noise", "1.5"),
     ("hvh_crits", "true"), ("hvh_spin", "true"), ("hvh_bhop", "true"),
     ("hvh_speedhack", "true"), ("fly_air", "true"), ("hitsound", "true"),
     ("watermark", "true"), ("hud", "true"), ("esp_box", "true"),
@@ -669,6 +685,12 @@ fn apply_preset(host: &dyn ClientHost, name: &str) {
             set_on(host, "sprint", true);
             set_on(host, "spider", false);
             set_on(host, "safewalk", true);
+            // Legit packet scaffold for bed defence and quick bridges.
+            set_on(host, "scaffold", true);
+            set_on(host, "bridge_walk", false);
+            set_choice(host, "scaffold_ver", 1);
+            set_num(host, "scaffold_cps", 16.0, 1.0);
+            set_num(host, "scaffold_noise", 1.5, 0.5);
             set_on(host, "esp", true);
             set_on(host, "esp3d", true);
             set_on(host, "tracers", true);
@@ -769,6 +791,7 @@ fn apply_preset(host: &dyn ClientHost, name: &str) {
             set_num(host, "speed_mult", 1.8, 0.05);
             set_on(host, "spider", true);
             set_on(host, "scaffold", true);
+            set_choice(host, "scaffold_ver", 1);
             set_on(host, "safewalk", true);
         }
         _ => {
@@ -806,8 +829,12 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Info("НЕИЗВЕСТНЫЕ ЧАНКИ", "Сервер не передаёт их содержимое"),
         ],
         "scaffold" => vec![
+            Ctl::Choice("scaffold_ver", "ВЕРСИЯ", &["V1: ПРОСТОЙ", "V2: ЛЕГИТ"]),
+            Ctl::Slider("scaffold_cps", "КЛИКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
+            Ctl::Slider("scaffold_noise", "РАЗБРОС ПРИЦЕЛА (°)", 0.0, 6.0, 0.5),
+            Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ V1", 1.0, 20.0, 1.0),
             Ctl::Toggle("bridge_walk", "АВТОХОДЬБА"),
-            Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
+            Ctl::Info("V2", "Пакеты, наводка и клики с разбросом"),
             Ctl::Info("МАТЕРИАЛ", "Возьмите строительный блок"),
         ],
         "housebuilder" => vec![
@@ -1057,7 +1084,7 @@ fn module_description(key: &str) -> &'static str {
         "preset_funtime" => "Килаура с автопрыжком, обычная дальность 3 блока и автототем. Нажмите применить.",
         "preset_autocrit" => "Готовый автобой: наведение, прыжок и удар по откату. Дальность 3 блока. Нажмите применить.",
         "preset_v2" => "Килаура: автопрыжок и крит на падении по откату.",
-        "preset_bedwars" => "BedWars V5: цель у края получает удар сразу без крита, иначе обычный крит по откату. Дальность 4, автототем и перл включены.",
+        "preset_bedwars" => "BedWars: V5 килаура (с края — сразу, иначе крит), автомост V2 с пакетами и плавной наводкой, автототем и перл включены.",
         "automine" => "Ищет алмазы рядом и строит путь с добычей препятствий. Не видит скрытые сервером руды. Останавливается у жидкостей и опасных обрывов.",
         "killaura" => "Автоматически наводится, прыгает и бьёт только на падении по полному откату оружия.",
         "criticals" => "Крит V1: подойдите к игроку — автоматический прыжок и удар на спаде. В воде и на лестнице крит невозможен.",
@@ -1065,7 +1092,7 @@ fn module_description(key: &str) -> &'static str {
         "hvh" => "Обход противника по кругу и критические удары по откату. Без вращения камеры и ускорения.",
         "fullrange" => "Сближение с противником с помощью заряда ветра. Заряд должен быть в инвентаре.",
         "mace" => "Удар булавой после подъёма зарядом ветра.",
-        "scaffold" => "Строит мост под ногами. Возьмите строительные блоки. Переключение: R.",
+        "scaffold" => "Строит мост под ногами. V2: пакетная установка, плавная наводка на грань и клики с человеческим разбросом. V1: простая установка по таймеру.",
         "housebuilder" => "Строит дом 5×5. Возьмите блоки. Выключите и включите для нового плана.",
         "freelook" => "Удерживайте F6 для обзора вокруг игрока. Отпустите для возврата камеры.",
         "zoom" => "Удерживайте Z для плавного приближения.",
@@ -2089,7 +2116,7 @@ impl Mod {
             (entity.position(host), entity.eye_position(host), entity.level(host), entity.rotation(host))
         else { return };
         let now = self.tick_now();
-        let replaceable = |host: &dyn ClientHost, pos| level.block_state(host, pos)
+        let replaceable = |host: &dyn ClientHost, pos: [i32; 3]| level.block_state(host, pos)
             .and_then(|s| host.block_states().replaceable(s)).unwrap_or(false);
         state.pending.retain(|(pos, tick)| replaceable(host, *pos) && now.wrapping_sub(*tick) < 20);
         if house && state.anchor.is_none() {
@@ -2110,14 +2137,43 @@ impl Mod {
         if now.wrapping_sub(state.next_tick) >= u32::MAX / 2 { return; }
         let Some(stack) = host.living(entity).and_then(|living| living.hand_item(host, Hand::Main)) else { return };
         if stack.count() == 0 || host.item_block(stack.item()).is_none() { return; }
-        let targets = if house { state.plan.clone() } else {
-            let look = logic::look_vector(rotation[0], 0.0);
-            [0.0, 0.8, 1.3].iter().map(|offset| [
-                (feet[0] + look[0] * offset).floor() as i32,
-                (feet[1] - 0.05).floor() as i32,
-                (feet[2] + look[2] * offset).floor() as i32,
-            ]).collect()
-        };
+        if house {
+            for target in state.plan.clone() {
+                if !replaceable(host, target) || state.pending.iter().any(|(pos, _)| *pos == target) { continue; }
+                // Never place in the player's body, including after an external push.
+                if (target[0] as f64) < feet[0] + 0.3 && (target[0] as f64 + 1.0) > feet[0] - 0.3
+                    && (target[2] as f64) < feet[2] + 0.3 && (target[2] as f64 + 1.0) > feet[2] - 0.3
+                    && (target[1] as f64) < feet[1] + 1.8 && (target[1] as f64 + 1.0) > feet[1] + 0.01 { continue; }
+                for (support, face, cursor) in building::neighbors(target) {
+                    if host.block_collision(support).is_empty() { continue; }
+                    let hit = std::array::from_fn(|i| support[i] as f64 + cursor[i] as f64);
+                    if logic::distance(eye, hit) > 4.4 { continue; }
+                    let packet = mod_api::ServerboundPlayPacket::new(
+                        mod_api::Identifier::parse("minecraft:use_item_on").expect("packet identifier"),
+                        building::use_on(support, face, cursor));
+                    if host.send_packet(packet).is_ok() {
+                        state.pending.push((target, now));
+                        let rate = f64_of(host, "build_rate", 20.0).clamp(1.0, 20.0);
+                        state.next_tick = now.wrapping_add((20.0 / rate).ceil() as u32);
+                    }
+                    return;
+                }
+            }
+            return;
+        }
+        // Scaffold V2 is the legitimate packet mode: it turns the view smoothly
+        // onto the support face and clicks at a jittered CPS pace, swinging
+        // first so the placement looks like one hand action to the server.
+        if Mod::scaffold_legit(host) {
+            self.scaffold_v2(host, &mut state, feet, eye, rotation, now, &replaceable);
+            return;
+        }
+        let look = logic::look_vector(rotation[0], 0.0);
+        let targets: Vec<[i32; 3]> = [0.0, 0.8, 1.3].iter().map(|offset| [
+            (feet[0] + look[0] * offset).floor() as i32,
+            (feet[1] - 0.05).floor() as i32,
+            (feet[2] + look[2] * offset).floor() as i32,
+        ]).collect();
         for target in targets {
             if !replaceable(host, target) || state.pending.iter().any(|(pos, _)| *pos == target) { continue; }
             // Never place in the player's body, including after an external push.
@@ -2138,6 +2194,119 @@ impl Mod {
                 }
                 return;
             }
+        }
+    }
+
+    /// Version 2 of the bridge builder: packet placements, a smoothed aim
+    /// (never more than 35 degrees a tick), aim drift, and clicks paced by CPS
+    /// with human jitter. It only clicks once the view really points at the
+    /// support face, so the server's own ray check agrees with the packet.
+    fn scaffold_legit(host: &dyn ClientHost) -> bool {
+        host.setting_choice("scaffold_ver").unwrap_or(1) >= 1
+    }
+
+    fn scaffold_v2(
+        &self,
+        host: &mut dyn ClientHost,
+        state: &mut building::BuildState,
+        feet: [f64; 3],
+        eye: [f64; 3],
+        rotation: [f32; 2],
+        now: u32,
+        replaceable: &dyn Fn(&dyn ClientHost, [i32; 3]) -> bool,
+    ) {
+        let look = logic::look_vector(rotation[0], 0.0);
+        // Rising feet mean a jump: the block below the feet is free space then,
+        // so one click there turns the jump into a one-block tower step.
+        let rising = state.last_feet.is_some_and(|prev| feet[1] - prev[1] > 0.05);
+        let walking = state.last_feet.is_some_and(|prev| {
+            (feet[0] - prev[0]).hypot(feet[2] - prev[2]) > 0.02
+        });
+        state.last_feet = Some(feet);
+        // A block right under the feet means standing; otherwise the player is
+        // mid-jump or over an edge, and only the space below counts.
+        let airborne = host.block_collision([
+            feet[0].floor() as i32,
+            (feet[1] - 0.08).floor() as i32,
+            feet[2].floor() as i32,
+        ]).is_empty();
+        let mut candidates: Vec<[i32; 3]> = Vec::new();
+        if rising {
+            candidates.push([
+                feet[0].floor() as i32,
+                feet[1].floor() as i32 - 1,
+                feet[2].floor() as i32,
+            ]);
+        }
+        // Forward offsets are for a bridge: on the ground and actually walking.
+        // A jump or a standstill only ever fills the block below the feet, so a
+        // tower stays one wide instead of spilling down the side.
+        let forward = !airborne && walking;
+        let offsets: &[f64] = if forward { &[0.0, 0.45, 0.9] } else { &[0.0] };
+        for offsets in offsets.iter().copied() {
+            candidates.push([
+                (feet[0] + look[0] * offsets).floor() as i32,
+                (feet[1] - 0.05).floor() as i32,
+                (feet[2] + look[2] * offsets).floor() as i32,
+            ]);
+        }
+        let mut chosen = None;
+        for target in candidates {
+            if !replaceable(host, target) || state.pending.iter().any(|(pos, _)| *pos == target) { continue; }
+            if (target[0] as f64) < feet[0] + 0.3 && (target[0] as f64 + 1.0) > feet[0] - 0.3
+                && (target[2] as f64) < feet[2] + 0.3 && (target[2] as f64 + 1.0) > feet[2] - 0.3
+                && (target[1] as f64) < feet[1] + 1.8 && (target[1] as f64 + 1.0) > feet[1] + 0.01 { continue; }
+            for (support, face, cursor) in building::neighbors(target) {
+                if host.block_collision(support).is_empty() { continue; }
+                let hit = std::array::from_fn(|i| support[i] as f64 + cursor[i] as f64);
+                if logic::distance(eye, hit) > 4.4 { continue; }
+                chosen = Some((target, support, face, cursor, hit));
+                break;
+            }
+            if chosen.is_some() { break; }
+        }
+        let Some((target, support, face, cursor, hit)) = chosen else {
+            // Rising with no free block yet: look down ahead of time so the
+            // view is already on the tower spot when the jump opens it.
+            if rising {
+                let pitch = logic::step_pitch(rotation[1], 80.0, 25.0);
+                let _ = host.set_local_rotation(rotation[0], pitch);
+            }
+            return;
+        };
+        // Aim drift is regenerated every few ticks: the crosshair wanders a
+        // little around the face instead of locking onto it exactly.
+        let noise_amt = f64_of(host, "scaffold_noise", 1.5).clamp(0.0, 6.0) as f32;
+        if now.wrapping_sub(state.noise_tick) >= 3 {
+            state.noise_tick = now;
+            state.noise = [
+                (scaffold_random(now, state) * 2.0 - 1.0) * noise_amt,
+                (scaffold_random(now, state) * 2.0 - 1.0) * noise_amt * 0.6,
+            ];
+        }
+        let want = (
+            logic::wrap_degrees(logic::yaw_to(eye, hit) + state.noise[0] * 0.5),
+            (logic::pitch_to(eye, hit) + state.noise[1]).clamp(-90.0, 90.0),
+        );
+        let yaw = logic::step_yaw(rotation[0], want.0, 35.0);
+        let pitch = logic::step_pitch(rotation[1], want.1, 25.0);
+        let _ = host.set_local_rotation(yaw, pitch);
+        if logic::angle_between((yaw, pitch), want) > 6.0 { return; }
+        if now.wrapping_sub(state.next_click) >= u32::MAX / 2 { return; }
+        let cps = f64_of(host, "scaffold_cps", 14.0).clamp(1.0, 20.0);
+        let mut wait = (20.0 / cps * (0.85 + 0.3 * f64::from(scaffold_random(now, state)))).round().max(1.0);
+        // One tick of hesitation now and then keeps the click train irregular.
+        if scaffold_random(now, state) < 0.08 { wait += 1.0; }
+        state.next_click = now.wrapping_add(wait as u32);
+        let swing = mod_api::ServerboundPlayPacket::new(
+            mod_api::Identifier::parse("minecraft:swing").expect("packet identifier"),
+            vec![0]);
+        let _ = host.send_packet(swing);
+        let packet = mod_api::ServerboundPlayPacket::new(
+            mod_api::Identifier::parse("minecraft:use_item_on").expect("packet identifier"),
+            building::use_on(support, face, cursor));
+        if host.send_packet(packet).is_ok() {
+            state.pending.push((target, now));
         }
     }
 
@@ -2556,6 +2725,9 @@ impl Hooks for Mod {
             SettingSpec::toggle("bridge_walk", "Автоходьба по мосту", true),
             SettingSpec::toggle("housebuilder", "Постройка дома", false),
             SettingSpec::range("build_rate", "Блоков в секунду", 1.0, 20.0, 1.0, 20.0),
+            SettingSpec::choice("scaffold_ver", "Версия автомоста", ["V1: ПРОСТОЙ", "V2: ЛЕГИТ"], 1),
+            SettingSpec::range("scaffold_cps", "Кликов в секунду автомоста", 1.0, 20.0, 1.0, 14.0),
+            SettingSpec::range("scaffold_noise", "Разброс прицела автомоста, °", 0.0, 6.0, 0.5, 1.5),
             SettingSpec::toggle("fly", "Полёт", false),
             SettingSpec::toggle("fly_air", "Управление полётом", true),
             SettingSpec::toggle("speedhack", "Ускорение", false),

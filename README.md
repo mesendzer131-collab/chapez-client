@@ -2,7 +2,6 @@
 
 Исходники нативного клиента Chapez для Horizon 26.3 и Windows-лаунчера.
 
-
 ## Состав
 
 - `client/src`: модули клиента, меню, визуальные эффекты, Scaffold и House Builder.
