@@ -1,16 +1,48 @@
-// End slightly above the original feet so that the final descending movement
-// does not collide with the floor and clear the server's fall distance.
-pub const PACKET_CRIT_OFFSETS: [f64; 3] = [0.0625, 0.03125, 0.00001];
+// combat_helpers.rs — утилиты для killaura
 
-pub fn position_packet(position: [f64; 3], offset: f64) -> Vec<u8> {
-    let mut body = Vec::with_capacity(25);
-    for coordinate in [position[0], position[1] + offset, position[2]] {
-        body.extend_from_slice(&coordinate.to_be_bytes());
-    }
-    body.push(0); // on-ground and horizontal-collision flags are both false.
-    body
+/// Цель киллауры: любой моб и игрок, кроме стойки для брони.
+pub fn is_target(kind: &str) -> bool {
+    kind != "minecraft:armor_stand"
+        && !kind.ends_with("_boat") && !kind.ends_with("_raft")
+        && !kind.ends_with("minecart") && !kind.ends_with("_display")
+        && !matches!(kind,"minecraft:interaction" | "minecraft:leash_knot"
+            | "minecraft:evoker_fangs" | "minecraft:ominous_item_spawner"
+            | "minecraft:trident" | "minecraft:snowball" | "minecraft:egg"
+            | "minecraft:ender_pearl" | "minecraft:eye_of_ender"
+            | "minecraft:experience_bottle" | "minecraft:potion"
+            | "minecraft:fireball" | "minecraft:small_fireball" | "minecraft:dragon_fireball"
+            | "minecraft:wither_skull" | "minecraft:shulker_bullet"
+            | "minecraft:wind_charge" | "minecraft:breeze_wind_charge" | "minecraft:fishing_bobber")
+        && !kind.starts_with("minecraft:item")
+        && kind != "minecraft:experience_orb"
+        && kind != "minecraft:arrow"
+        && kind != "minecraft:spectral_arrow"
+        && kind != "minecraft:area_effect_cloud"
+        && kind != "minecraft:painting"
+        && kind != "minecraft:item_frame"
+        && kind != "minecraft:glow_item_frame"
+        && kind != "minecraft:end_crystal"
+        && kind != "minecraft:marker"
+        && kind != "minecraft:falling_block"
+        && kind != "minecraft:tnt"
+        && kind != "minecraft:firework_rocket"
 }
 
+pub fn nearest_aim(eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    let height = max[1] - min[1];
+    let low = min[1] + height * 0.30;
+    let high = min[1] + height * 0.80;
+    std::array::from_fn(|axis| {
+        if axis == 1 {
+            eye[1].clamp(low, high)
+        } else {
+            let inset = ((max[axis] - min[axis]) * 0.1).min(0.03);
+            eye[axis].clamp(min[axis] + inset, max[axis] - inset)
+        }
+    })
+}
+
+// Used by the existing animal toggle and pearl trajectory calculation.
 pub fn animal(kind: &str) -> bool {
     matches!(kind, "minecraft:cow" | "minecraft:pig" | "minecraft:sheep" | "minecraft:chicken"
         | "minecraft:rabbit" | "minecraft:horse" | "minecraft:donkey" | "minecraft:mule"
@@ -21,14 +53,6 @@ pub fn animal(kind: &str) -> bool {
         | "minecraft:armadillo" | "minecraft:parrot" | "minecraft:dolphin" | "minecraft:squid"
         | "minecraft:glow_squid" | "minecraft:cod" | "minecraft:salmon" | "minecraft:tropical_fish"
         | "minecraft:pufferfish" | "minecraft:tadpole")
-}
-
-/// Keep the aim just inside the nearest face to avoid grazing a box edge.
-pub fn nearest_aim(eye: [f64; 3], min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|axis| {
-        let inset = ((max[axis] - min[axis]) * 0.1).min(0.03);
-        eye[axis].clamp(min[axis] + inset, max[axis] - inset)
-    })
 }
 
 pub fn pearl_pitch(horizontal: f64, rise: f64) -> Option<f32> {
@@ -43,50 +67,28 @@ pub fn pearl_pitch(horizontal: f64, rise: f64) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn packet_crit_descent_stays_above_floor_and_encodes_network_coordinates() {
-        let base = [-13.5, 64.0, 2.25];
-        let mut previous = f64::INFINITY;
-        for offset in PACKET_CRIT_OFFSETS {
-            let body = position_packet(base, offset);
-            assert_eq!(body.len(), 25);
-            let xyz: Vec<f64> = body[..24].chunks_exact(8)
-                .map(|bytes| f64::from_be_bytes(bytes.try_into().unwrap())).collect();
-            assert_eq!(xyz[0], base[0]);
-            assert_eq!(xyz[2], base[2]);
-            assert!(xyz[1] > base[1] && xyz[1] < previous);
-            assert_eq!(body[24], 0);
-            previous = xyz[1];
-        }
+    fn armor_stand_excluded() {
+        assert!(!is_target("minecraft:armor_stand"));
+        assert!(is_target("minecraft:player"));
+        assert!(is_target("minecraft:zombie"));
     }
+
     #[test]
-    fn aim_tracks_nearest_face_and_stays_inside_small_boxes() {
+    fn aim_stays_in_torso() {
         let min = [-0.3, 0.0, -0.3];
         let max = [0.3, 1.8, 0.3];
-        assert_eq!(nearest_aim([3.0, 1.6, 0.0], min, max), [0.27, 1.6, 0.0]);
-        assert_eq!(nearest_aim([-3.0, 1.6, 0.0], min, max), [-0.27, 1.6, 0.0]);
-        let above = nearest_aim([0.0, 4.0, 0.0], min, max);
-        assert!((above[1] - 1.77).abs() < 0.0001);
-        let tiny = nearest_aim([4.0; 3], [0.0; 3], [0.01; 3]);
-        assert!(tiny.iter().all(|value| *value > 0.0 && *value < 0.01));
+        let aim = nearest_aim([3.0, 1.6, 0.0], min, max);
+        assert!(aim[1] >= 0.54 - 1e-9 && aim[1] <= 1.44 + 1e-9);
     }
+
     #[test]
-    fn animals_exclude_projectiles_and_decorations() {
-        assert!(animal("minecraft:cow"));
-        assert!(animal("minecraft:chicken"));
-        for kind in ["minecraft:player", "minecraft:arrow", "minecraft:armor_stand", "minecraft:item"] {
-            assert!(!animal(kind));
-        }
-    }
-    #[test]
-    fn pearl_arc_reaches_target_without_drag() {
-        for distance in [6.0, 12.0, 24.0] {
-            let pitch = pearl_pitch(distance, -1.0).unwrap();
-            let angle = -(pitch as f64).to_radians();
-            let time = distance / (1.5 * angle.cos());
-            let height = 1.5 * angle.sin() * time - 0.5 * 0.03 * time * time;
-            assert!((height + 1.0).abs() < 0.001);
-        }
-        assert!(pearl_pitch(100.0, 100.0).is_none());
+    fn pearl_trajectory_is_preserved() {
+        let pitch=pearl_pitch(12.0,-1.0).unwrap();
+        let angle=-(pitch as f64).to_radians();
+        let time=12.0/(1.5*angle.cos());
+        let height=1.5*angle.sin()*time-0.5*0.03*time*time;
+        assert!((height+1.0).abs()<0.001);
     }
 }

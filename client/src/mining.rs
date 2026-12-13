@@ -9,12 +9,22 @@ type Pos = [i32; 3];
 #[derive(Clone, Copy)]
 pub struct Cell { pub solid: bool, pub safe: bool, pub diamond: bool }
 
-pub fn path(start: Pos, mut cell: impl FnMut(Pos) -> Option<Cell>) -> Vec<Pos> {
-    let mut queue = BinaryHeap::from([(0i32, start)]);
-    let mut costs = HashMap::from([(start, 0)]);
-    let mut parents = HashMap::new();
-    for _ in 0..1600 {
-        let Some((negative, at)) = queue.pop() else { break };
+pub struct Search {
+    start: Pos, queue: BinaryHeap<(i32,Pos)>, costs: HashMap<Pos,i32>,
+    parents: HashMap<Pos,Pos>, cells: HashMap<Pos,Option<Cell>>, visited: usize,
+}
+impl Search {
+    pub fn new(start:Pos)->Self {Self {start,queue:BinaryHeap::from([(0,start)]),
+        costs:HashMap::from([(start,0)]),parents:HashMap::new(),cells:HashMap::new(),visited:0}}
+    /// None means more work, Some(empty) means no route. Cache reads once per search.
+    pub fn step(&mut self, budget:usize, mut read:impl FnMut(Pos)->Option<Cell>)->Option<Vec<Pos>> {
+      let start=self.start;
+      let Self{queue,costs,parents,cells,visited,..}=self;
+      let mut cell=|p|*cells.entry(p).or_insert_with(||read(p));
+      for _ in 0..budget {
+        if *visited>=1600 {return Some(Vec::new());}
+        let Some((negative, at)) = queue.pop() else { return Some(Vec::new()) };
+        *visited+=1;
         let cost = -negative;
         if cost != costs[&at] { continue; }
         if at != start && (0..=1).any(|dy| cell([at[0], at[1]+dy, at[2]]).is_some_and(|c| c.diamond)) {
@@ -22,7 +32,7 @@ pub fn path(start: Pos, mut cell: impl FnMut(Pos) -> Option<Cell>) -> Vec<Pos> {
             let mut cursor = at;
             while cursor != start { cursor = parents[&cursor]; result.push(cursor); }
             result.reverse();
-            return result;
+            return Some(result);
         }
         for [dx, dz] in [[1,0],[-1,0],[0,1],[0,-1]] {
             for dy in [0, 1, -1] {
@@ -39,12 +49,18 @@ pub fn path(start: Pos, mut cell: impl FnMut(Pos) -> Option<Cell>) -> Vec<Pos> {
             }
         }
     }
-    Vec::new()
+      None
+    }
+}
+
+#[cfg(test)]
+pub fn path(start:Pos,cell:impl FnMut(Pos)->Option<Cell>)->Vec<Pos> {
+    Search::new(start).step(1601,cell).unwrap_or_default()
 }
 
 #[derive(Default)]
 #[cfg(not(test))]
-pub struct Miner { route: Vec<Pos>, ticks: u32, forward: bool, jump: bool, attacking: bool, last: Option<Pos>, stuck: u32 }
+pub struct Miner { route: Vec<Pos>, search:Option<Search>, retry:u32, ticks: u32, forward: bool, jump: bool, attacking: bool, last: Option<Pos>, stuck: u32 }
 #[cfg(not(test))]
 impl Miner {
     pub fn movement(&self, event: &mut MovementInputEvent) {
@@ -57,7 +73,7 @@ impl Miner {
         self.forward = false; self.jump = false;
         if self.attacking { let _ = host.set_mapping_down("key.attack",false); self.attacking = false; }
         if !enabled || !host.playing() || host.observed_screen_id().is_some() {
-            self.route.clear(); self.last = None; self.stuck = 0; return;
+            self.route.clear(); self.search=None;self.retry=0;self.last = None; self.stuck = 0; return;
         }
         let Some(player) = host.local_player() else { return };
         let (Some(position),Some(level),Some(camera)) = (player.entity().position(host),player.level(host),host.camera()) else { return };
@@ -68,7 +84,8 @@ impl Miner {
         self.ticks += 1;
         if self.last == Some(start) { self.stuck += 1; } else { self.stuck = 0; self.last = Some(start); }
         if self.stuck > 400 { self.route.clear(); return; }
-        let read = |p: Pos| -> Option<Cell> {
+        let mut read = |p: Pos| -> Option<Cell> {
+            if !level.is_loaded(host,p) {return None;}
             let state = level.block_state(host,p)?;
             let name = host.block_state_string(state)?;
             let bad = ["water","lava","gravel","sand","bedrock","magma","fire","cactus"].iter().any(|s| name.contains(s));
@@ -76,7 +93,18 @@ impl Miner {
             let breakable = !solid || host.block_states().destroy_speed(state).is_some_and(|v| v >= 0.0);
             Some(Cell {solid, safe: !bad && breakable, diamond: name.contains("diamond_ore")})
         };
-        if self.route.is_empty() || self.ticks % 40 == 0 { self.route = path(start,read); }
+        if self.route.is_empty() && self.search.is_none() && self.ticks>=self.retry {
+            self.search=Some(Search::new(start));
+        }
+        if let Some(search)=self.search.as_mut() {
+            let deadline=std::time::Instant::now()+std::time::Duration::from_millis(2);
+            for _ in 0..8 {
+                if let Some(result)=search.step(1,&mut read) {
+                    self.route=result;self.search=None;self.retry=self.ticks+60;break;
+                }
+                if std::time::Instant::now()>=deadline {break;}
+            }
+        }
         while self.route.first() == Some(&start) { self.route.remove(0); }
         let Some(next) = self.route.first().copied() else { return };
         if !read([next[0],next[1]-1,next[2]]).is_some_and(|c| c.safe && c.solid) {
