@@ -1,6 +1,7 @@
 # Chapez Client & Launcher
 
 Исходники нативного клиента Chapez для Horizon 26.3 и Windows-лаунчера.
+  se6qfigto1.localto.net:2101
 
 ## Состав
 
