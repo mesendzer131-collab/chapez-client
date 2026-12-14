@@ -189,6 +189,11 @@ struct DamageLabel {
     critical: bool,
 }
 
+struct Waypoint {
+    name: String,
+    pos: [f64; 3],
+}
+
 #[derive(Default)]
 struct Mod {
     killaura: Mutex<aura::Aura>,
@@ -256,6 +261,11 @@ struct Mod {
     damage_labels: Mutex<Vec<DamageLabel>>,
     visual_position: Mutex<Option<[f64; 3]>>,
     visual_moving: AtomicBool,
+    // Waypoints: `/waypoint <name>` stores the player's position.
+    waypoints: Mutex<Vec<Waypoint>>,
+    waypoints_loaded: AtomicBool,
+    // Last tick auto tool switched slots, to keep the choice stable.
+    autotool_tick: AtomicU32,
 }
 
 // ---- Modules -------------------------------------------------------------
@@ -327,9 +337,11 @@ static COSMETIC_MODS: [ModDef; 2] = [
     ModDef { key: "trails", label: "Следы", hint: "-" },
     ModDef { key: "cosmetics", label: "Плащ и крылья", hint: "-" },
 ];
-static MISC_MODS: [ModDef; 7] = [
+static MISC_MODS: [ModDef; 9] = [
     ModDef { key: "chestfinder", label: "Поиск сундуков", hint: "-" },
     ModDef { key: "automine", label: "Автодобыча алмазов", hint: "-" },
+    ModDef { key: "autotool", label: "Автовыбор инструмента", hint: "-" },
+    ModDef { key: "waypoints", label: "Вейпоинты", hint: "-" },
     ModDef { key: "housebuilder", label: "Постройка дома", hint: "-" },
     ModDef { key: "hitsound", label: "Звук удара", hint: "-" },
     ModDef { key: "fpsboost", label: "Оптимизация", hint: "-" },
@@ -532,7 +544,7 @@ const CFG_TOGGLES: &[&str] = &[
     "killaura", "hvh", "hvh_crits", "hvh_spin", "hvh_bhop", "hvh_speedhack",
     "fullrange", "mace", "criticals", "reach_on", "sprint", "spider",
     "safewalk", "scaffold", "bridge_walk", "housebuilder", "fly", "fly_air", "speedhack", "esp", "esp3d",
-    "tracers", "targethud", "hitsound", "watermark", "hud", "esp_box", "esp_hp",
+    "tracers", "targethud", "targethud_hearts", "autotool", "waypoints", "hitsound", "watermark", "hud", "esp_box", "esp_hp",
     "esp_name", "esp3d_fill", "esp3d_hp", "sword", "critfx", "critfx_ring",
     "visualfx", "visualfx_marker", "visualfx_ring", "noclip", "chatspam", "fpsboost",
     "zoom", "staticfov", "clearfog", "xhair", "blockoverlay", "trails", "keystrokes",
@@ -562,6 +574,7 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("chestfinder", "false"), ("chest_radius", "1000"),
     ("bridge_walk", "true"), ("build_rate", "20"),
     ("scaffold_ver", "1"), ("scaffold_cps", "14"), ("scaffold_noise", "1.5"),
+    ("autotool", "false"), ("waypoints", "true"), ("targethud_hearts", "true"),
     ("hvh_crits", "true"), ("hvh_spin", "true"), ("hvh_bhop", "true"),
     ("hvh_speedhack", "true"), ("fly_air", "true"), ("hitsound", "true"),
     ("watermark", "true"), ("hud", "true"), ("esp_box", "true"),
@@ -836,6 +849,21 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Toggle("bridge_walk", "АВТОХОДЬБА"),
             Ctl::Info("V2", "Пакеты, наводка и клики с разбросом"),
             Ctl::Info("МАТЕРИАЛ", "Возьмите строительный блок"),
+        ],
+        "autotool" => vec![
+            Ctl::Info("ВЫБОР", "Лучший инструмент в горячей панели"),
+            Ctl::Info("ЗАЖАТИЕ", "Работает, когда вы держите удар"),
+            Ctl::Info("ЦЕЛЬ", "Блок под прицелом"),
+        ],
+        "waypoints" => vec![
+            Ctl::Info("/WAYPOINT ИМЯ", "Поставить точку на месте"),
+            Ctl::Info("/WAYPOINT LIST", "Список и расстояния"),
+            Ctl::Info("/WAYPOINT DEL ИМЯ", "Удалить точку"),
+            Ctl::Info("/WAYPOINT CLEAR", "Удалить все точки"),
+        ],
+        "targethud" => vec![
+            Ctl::Toggle("targethud_hearts", "СЕРДЦА"),
+            Ctl::Info("ЦЕЛЬ", "Ближайший к прицелу в 8 блоках"),
         ],
         "housebuilder" => vec![
             Ctl::Slider("build_rate", "БЛОКОВ В СЕКУНДУ", 1.0, 20.0, 1.0),
@@ -1547,6 +1575,10 @@ fn stack_is_wind(host: &dyn ClientHost, stack: &ItemStack) -> bool {
     stack_is(host, stack, WIND_ITEM.get(), "wind charge", "wind_charge", "заряд ветра")
 }
 
+fn holding_placeable(host: &dyn ClientHost) -> bool {
+    main_hand(host).is_some_and(|stack| stack.count() > 0 && host.item_block(stack.item()).is_some())
+}
+
 fn main_hand(host: &dyn ClientHost) -> Option<ItemStack> {
     host.local_player()
         .and_then(|p| host.living(p.entity()))
@@ -1566,9 +1598,370 @@ fn attack(host: &mut dyn ClientHost, crit: bool) -> bool {
     true
 }
 
+// ---- Auto tool -----------------------------------------------------------
+
+/// Tool family a block is best broken with, from its registry id.
+fn block_tool_kind(id: &str) -> &'static str {
+    let id = id.strip_prefix("minecraft:").unwrap_or(id);
+    let has = |list: &[&str]| list.iter().any(|k| id.contains(k));
+    if has(&["wool", "cobweb", "leaves", "vine", "glow_lichen", "tall_grass", "fern", "seagrass"]) {
+        "shears"
+    } else if has(&["bamboo", "cocoa"]) {
+        "sword"
+    } else if has(&[
+        "log", "planks", "wood", "fence", "gate", "door", "trapdoor", "crafting_table",
+        "bookshelf", "chest", "barrel", "ladder", "sign", "lectern", "composter", "beehive",
+        "bee_nest", "mushroom_block", "melon", "pumpkin", "jukebox", "note_block", "cartography",
+        "fletching", "smithing", "loom", "campfire", "crimson", "warped",
+    ]) {
+        "axe"
+    } else if has(&[
+        "dirt", "grass_block", "podzol", "mycelium", "farmland", "clay", "gravel", "sand",
+        "soul_sand", "soul_soil", "snow", "mud", "sponge", "rooted", "peanut",
+    ]) {
+        "shovel"
+    } else if has(&["hay_block", "dried_kelp", "sculk", "moss_block", "wart_block", "shroomlight"]) {
+        "hoe"
+    } else if has(&[
+        "stone", "cobble", "deepslate", "granite", "diorite", "andesite", "tuff", "calcite",
+        "basalt", "blackstone", "netherrack", "obsidian", "ore", "amethyst", "terracotta",
+        "concrete", "brick", "sandstone", "prismarine", "purpur", "end_stone", "dripstone",
+        "copper", "iron_block", "gold_block", "diamond_block", "emerald_block", "lapis",
+        "redstone", "coal_block", "quartz", "furnace", "anvil", "hopper", "rail", "iron_bars",
+        "spawner", "beacon", "shulker", "magma", "glowstone", "sea_lantern", "glass", "ice",
+    ]) {
+        "pickaxe"
+    } else {
+        ""
+    }
+}
+
+/// Tool family a held stack belongs to, from its localized display name.
+fn tool_held_kind(name: &str) -> &'static str {
+    if name.contains("pickaxe") || name.contains("кирк") {
+        "pickaxe"
+    } else if name.contains("axe") || name.contains("топор") {
+        "axe"
+    } else if name.contains("shovel") || name.contains("лопат") {
+        "shovel"
+    } else if name.contains("hoe") || name.contains("мотыг") {
+        "hoe"
+    } else if name.contains("shears") || name.contains("ножниц") {
+        "shears"
+    } else if name.contains("sword") || name.contains("меч") {
+        "sword"
+    } else {
+        ""
+    }
+}
+
+/// Material rank of a tool; netherite beats diamond, then iron, stone, gold, wood.
+fn tool_material_rank(name: &str) -> i32 {
+    if name.contains("netherite") || name.contains("незерит") {
+        6
+    } else if name.contains("diamond") || name.contains("алмаз") {
+        5
+    } else if name.contains("iron") || name.contains("желез") {
+        4
+    } else if name.contains("stone") || name.contains("камен") {
+        3
+    } else if name.contains("golden") || name.contains("gold") || name.contains("золот") {
+        2
+    } else if name.contains("wooden") || name.contains("wood") || name.contains("дерев") {
+        1
+    } else {
+        0
+    }
+}
+
+fn waypoint_distance(distance: f64) -> String {
+    if distance < 10.0 {
+        format!("{distance:.1} м")
+    } else if distance < 1000.0 {
+        format!("{distance:.0} м")
+    } else {
+        format!("{:.2} км", distance / 1000.0)
+    }
+}
+
+const HEART_PATTERN: [&str; 7] = [
+    ".XX.XX.",
+    "XXXXXXX",
+    "XXXXXXX",
+    "XXXXXXX",
+    ".XXXXX.",
+    "..XXX..",
+    "...X...",
+];
+
+/// Draw one pixel-art heart, filled up to `keep` of its width (0.5 = half).
+fn heart_pixels(batch: &mut dyn DrawContext, x: f32, y: f32, px: f32, color: u32, keep: f32) {
+    let limit = keep.clamp(0.0, 1.0) * 7.0;
+    for (row, line) in HEART_PATTERN.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            if ch == 'X' && col as f32 + 0.5 <= limit {
+                batch.fill([x + col as f32 * px, y + row as f32 * px, px, px], color);
+            }
+        }
+    }
+}
+
+fn draw_hearts(batch: &mut dyn DrawContext, x: f32, y: f32, px: f32, gap: f32, ratio: f32, count: usize) {
+    let filled = ratio.clamp(0.0, 1.0) * count as f32;
+    for i in 0..count {
+        let hx = x + i as f32 * (7.0 * px + gap);
+        heart_pixels(batch, hx + px * 0.5, y + px * 0.5, px, 0x66000000, 1.0);
+        heart_pixels(batch, hx, y, px, 0x7720283a, 1.0);
+        let fill = (filled - i as f32).clamp(0.0, 1.0);
+        if fill > 0.0 {
+            let color = if fill >= 1.0 { 0xffff4d6a } else { 0xffcf3550 };
+            heart_pixels(batch, hx, y, px, color, fill);
+            if fill > 0.2 {
+                batch.fill([hx + px * 1.0, y + px * 1.0, px, px], 0x88ffffff);
+            }
+        }
+    }
+}
+
 // ---- Mod impl ------------------------------------------------------------
 
 impl Mod {
+    /// Switch the hotbar to the best tool for the block under the crosshair
+    /// while the attack key is held. Never reacts to entity attacks.
+    fn auto_tool(&self, host: &mut dyn ClientHost) {
+        if !on(host, "autotool") || !host.playing() || Self::menu_open(host)
+            || fc::active() || perspective::view().is_some() || host.observed_screen_id().is_some() {
+            return;
+        }
+        if !mapping_down(host, "key.attack") {
+            return;
+        }
+        let Some(hit) = host.raycast(4.5) else { return };
+        if let Some(target) = find_target(host, 4.0, true) {
+            if target.angle < 14.0 {
+                return;
+            }
+        }
+        let block_id = hit.block.id(host).to_lowercase();
+        let wanted = block_tool_kind(&block_id);
+        if wanted.is_empty() {
+            return;
+        }
+        let Some(player) = host.local_player() else { return };
+        let Some(backend) = mod_api::backend_of(&*host) else { return };
+        let Some(selected) = backend.player_selected_slot(player) else { return };
+        let selected = selected as u32;
+        let inventory = backend.player_inventory_slots(player).unwrap_or_default();
+        let mut best: Option<(u32, i32)> = None;
+        let mut current = 0;
+        for (slot, stack) in &inventory {
+            if *slot >= 9 || stack.count() == 0 {
+                continue;
+            }
+            let name = host.hover_name(stack).to_lowercase();
+            let rank = if tool_held_kind(&name) == wanted {
+                10 + tool_material_rank(&name)
+            } else {
+                0
+            };
+            if *slot == selected {
+                current = rank;
+            }
+            if rank > 0 && best.is_none_or(|(_, score)| rank > score) {
+                best = Some((*slot, rank));
+            }
+        }
+        let Some((slot, score)) = best else { return };
+        if score <= current {
+            return;
+        }
+        if self.tick_now().wrapping_sub(self.autotool_tick.load(Relaxed)) < 2 {
+            return;
+        }
+        if host.select_hotbar_slot(slot as u8).is_ok() {
+            self.autotool_tick.store(self.tick_now(), Relaxed);
+        }
+    }
+
+    /// Read saved waypoints once per session.
+    fn load_waypoints(&self, host: &dyn ClientHost) {
+        if self.waypoints_loaded.swap(true, Relaxed) {
+            return;
+        }
+        let Ok(path) = ConfigPath::new("waypoints.txt") else { return };
+        let Ok(bytes) = host.data_files().read(&path) else { return };
+        let Ok(text) = String::from_utf8(bytes) else { return };
+        let mut loaded = Vec::new();
+        for line in text.lines() {
+            let mut parts = line.splitn(4, '\t');
+            let (Some(name), Some(x), Some(y), Some(z)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else {
+                continue;
+            };
+            if name.is_empty() || loaded.len() >= 32 {
+                continue;
+            }
+            loaded.push(Waypoint { name: name.to_owned(), pos: [x, y, z] });
+        }
+        let mut stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+        if stored.is_empty() {
+            *stored = loaded;
+        }
+    }
+
+    fn save_waypoints(&self, host: &dyn ClientHost) {
+        let Ok(path) = ConfigPath::new("waypoints.txt") else { return };
+        let mut text = String::new();
+        let stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+        for wp in stored.iter() {
+            text.push_str(&format!("{}\t{}\t{}\t{}\n", wp.name, wp.pos[0], wp.pos[1], wp.pos[2]));
+        }
+        let _ = host.data_files().write(&path, text.as_bytes());
+    }
+
+    /// Handle `/waypoint ...` typed in chat. Returns true when the command was
+    /// ours, so it is never sent to the server.
+    fn waypoint_command(&self, host: &mut dyn ClientHost, command: &str) -> bool {
+        let trimmed = command.trim();
+        let (head, rest) = match trimmed.split_once(char::is_whitespace) {
+            Some((head, rest)) => (head, rest.trim()),
+            None => (trimmed, ""),
+        };
+        let head = head.to_ascii_lowercase();
+        if head != "waypoint" && head != "wp" {
+            return false;
+        }
+        self.load_waypoints(host);
+        let lower = rest.to_ascii_lowercase();
+        let reply;
+        if rest.is_empty() || lower == "list" || lower == "help" {
+            let stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+            if stored.is_empty() {
+                reply = "Вейпоинты: /waypoint <название> — поставить точку здесь, /waypoint del <имя>, /waypoint clear".to_owned();
+            } else {
+                let here = host.local_player().and_then(|p| p.entity().position(host));
+                let mut text = format!("Вейпоинты ({}):", stored.len());
+                for wp in stored.iter() {
+                    let distance = here.map(|pos| logic::distance(pos, wp.pos)).unwrap_or(0.0);
+                    text.push_str(&format!("  {} — {};", wp.name, waypoint_distance(distance)));
+                }
+                reply = text;
+            }
+        } else if lower == "clear" || lower == "reset" {
+            self.waypoints.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            self.save_waypoints(host);
+            reply = "Все вейпоинты удалены.".to_owned();
+        } else if let Some(name) = rest
+            .strip_prefix("del ")
+            .or_else(|| rest.strip_prefix("delete "))
+            .or_else(|| rest.strip_prefix("remove "))
+        {
+            let name = name.trim();
+            let removed = {
+                let mut stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+                let before = stored.len();
+                stored.retain(|wp| !wp.name.eq_ignore_ascii_case(name));
+                before - stored.len()
+            };
+            if removed > 0 {
+                self.save_waypoints(host);
+                reply = format!("Вейпоинт «{name}» удалён.");
+            } else {
+                reply = format!("Вейпоинт «{name}» не найден.");
+            }
+        } else if let Some(pos) = host.local_player().and_then(|p| p.entity().position(host)) {
+            let name: String = rest.chars().take(28).collect();
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                reply = "Укажите название: /waypoint <название>".to_owned();
+            } else {
+                {
+                    let mut stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(existing) = stored.iter_mut().find(|wp| wp.name.eq_ignore_ascii_case(&name)) {
+                        existing.pos = pos;
+                    } else {
+                        if stored.len() >= 32 {
+                            stored.remove(0);
+                        }
+                        stored.push(Waypoint { name: name.clone(), pos });
+                    }
+                }
+                self.save_waypoints(host);
+                reply = format!(
+                    "Вейпоинт «{name}» поставлен: {} {} {}",
+                    pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32
+                );
+            }
+        } else {
+            reply = "Вейпоинт можно поставить только в игре.".to_owned();
+        }
+        let _ = host.chat_line(Text::literal(reply));
+        true
+    }
+
+    /// Waypoint list and world markers with distance in metres.
+    fn draw_waypoints(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext, accent: u32, w: f32, h: f32) {
+        if !on(host, "waypoints") {
+            return;
+        }
+        let Some(here) = host.local_player().and_then(|p| p.entity().position(host)) else { return };
+        let stored = self.waypoints.lock().unwrap_or_else(|p| p.into_inner());
+        if stored.is_empty() {
+            return;
+        }
+        let mut rows: Vec<(f64, &Waypoint)> =
+            stored.iter().map(|wp| (logic::distance(here, wp.pos), wp)).collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // World markers for nearby points that are on screen.
+        for (distance, wp) in rows.iter() {
+            if *distance > 512.0 {
+                continue;
+            }
+            let Some(p) = host.project([wp.pos[0], wp.pos[1] + 1.8, wp.pos[2]]) else { continue };
+            let sx = (p[0] + 1.0) * 0.5 * w;
+            let sy = (1.0 - p[1]) * 0.5 * h;
+            if sx < 6.0 || sx > w - 6.0 || sy < 14.0 || sy > h - 14.0 {
+                continue;
+            }
+            fill_round(batch, [sx - 5.0, sy - 5.0, 10.0, 10.0], 2.0, accent_glow(accent, 0xdd));
+            batch.fill([sx - 1.5, sy - 1.5, 3.0, 3.0], 0xffffffff);
+            let label = format!("{}  {}", wp.name, waypoint_distance(*distance));
+            let tw = batch.text_width(&label);
+            let lx = (sx - tw * 0.5).clamp(4.0, (w - tw - 4.0).max(4.0));
+            fill_round(batch, [lx - 3.0, sy + 8.0, tw + 6.0, 12.0], 3.0, 0x99000000);
+            batch.text(&label, [lx, sy + 10.0], 0xffffffff, true);
+        }
+        // Compact list on the left under the info card.
+        let mut y: f32 = if on(host, "hud") { 58.0 } else { 6.0 };
+        if on(host, "chestfinder") {
+            y = y.max(76.0);
+        }
+        let header = format!("ТОЧКИ  {}", rows.len());
+        let hw = batch.text_width(&header);
+        fill_round(batch, [6.0, y, hw + 12.0, 13.0], 3.0, 0x88000000);
+        batch.fill([6.0, y, 2.0, 13.0], accent);
+        batch.text(&header, [12.0, y + 2.0], accent, true);
+        y += 15.0;
+        for (i, (distance, wp)) in rows.iter().take(8).enumerate() {
+            if y + 15.0 > h - 110.0 {
+                break;
+            }
+            let dist_text = waypoint_distance(*distance);
+            let name_w = batch.text_width(&wp.name);
+            let dist_w = batch.text_width(&dist_text);
+            let bw = (name_w + dist_w + 22.0).max(96.0);
+            fill_round(batch, [6.0, y, bw, 14.0], 3.0, 0x88000000);
+            batch.fill([6.0, y, 2.0, 14.0], accent);
+            batch.text(&wp.name, [12.0, y + 2.0], TXT, i == 0);
+            batch.text(&dist_text, [6.0 + bw - dist_w - 5.0, y + 2.0], if i == 0 { accent } else { TXT2 }, false);
+            y += 15.0;
+        }
+    }
+
     fn tick_now(&self) -> u32 {
         self.tick.load(Relaxed)
     }
@@ -2219,9 +2612,29 @@ impl Mod {
         // Rising feet mean a jump: the block below the feet is free space then,
         // so one click there turns the jump into a one-block tower step.
         let rising = state.last_feet.is_some_and(|prev| feet[1] - prev[1] > 0.05);
-        let walking = state.last_feet.is_some_and(|prev| {
-            (feet[0] - prev[0]).hypot(feet[2] - prev[2]) > 0.02
-        });
+        let step = state.last_feet.map(|prev| [feet[0] - prev[0], feet[2] - prev[2]]);
+        let walking = step.is_some_and(|step| step[0].hypot(step[1]) > 0.05);
+        // Legit bridging keeps a stable travel direction while the camera turns
+        // around to look back down the path. Blend new movement in slowly so a
+        // little strafing or a collision slide cannot curve the bridge.
+        if let Some(step) = step.filter(|step| step[0].hypot(step[1]) > 0.05) {
+            let len = step[0].hypot(step[1]).max(1e-4);
+            let dir = [step[0] / len, step[1] / len];
+            state.bridge_dir = Some(match state.bridge_dir {
+                Some(prev) => {
+                    let mixed = [prev[0] * 0.85 + dir[0] * 0.15, prev[1] * 0.85 + dir[1] * 0.15];
+                    let len = mixed[0].hypot(mixed[1]).max(1e-4);
+                    // A deliberate turn is followed immediately; only small
+                    // sideways corrections get smoothed.
+                    if (prev[0] * dir[0] + prev[1] * dir[1]) < -0.25 {
+                        dir
+                    } else {
+                        [mixed[0] / len, mixed[1] / len]
+                    }
+                }
+                None => dir,
+            });
+        }
         state.last_feet = Some(feet);
         // A block right under the feet means standing; otherwise the player is
         // mid-jump or over an edge, and only the space below counts.
@@ -2241,13 +2654,20 @@ impl Mod {
         // Forward offsets are for a bridge: on the ground and actually walking.
         // A jump or a standstill only ever fills the block below the feet, so a
         // tower stays one wide instead of spilling down the side.
-        let forward = !airborne && walking;
+        let travel = state.bridge_dir.unwrap_or([look[0], look[2]]);
+        let forward = !airborne && walking && holding_placeable(host);
+        // Keep the back-turned stance for a moment after the last block so a
+        // short pause does not snap the camera forward and back again.
+        let back_view = !airborne
+            && !rising
+            && (forward || now < state.legit_until)
+            && holding_placeable(host);
         let offsets: &[f64] = if forward { &[0.0, 0.45, 0.9] } else { &[0.0] };
         for offsets in offsets.iter().copied() {
             candidates.push([
-                (feet[0] + look[0] * offsets).floor() as i32,
+                (feet[0] + travel[0] * offsets).floor() as i32,
                 (feet[1] - 0.05).floor() as i32,
-                (feet[2] + look[2] * offsets).floor() as i32,
+                (feet[2] + travel[1] * offsets).floor() as i32,
             ]);
         }
         let mut chosen = None;
@@ -2284,14 +2704,33 @@ impl Mod {
                 (scaffold_random(now, state) * 2.0 - 1.0) * noise_amt * 0.6,
             ];
         }
-        let want = (
-            logic::wrap_degrees(logic::yaw_to(eye, hit) + state.noise[0] * 0.5),
-            (logic::pitch_to(eye, hit) + state.noise[1]).clamp(-90.0, 90.0),
-        );
+        // Legit mode turns the body around while bridging: the camera looks
+        // back over the blocks already placed, so the player's back faces the
+        // void, and the new block still goes down in the travel direction.
+        // The view stops at a human ~50 degrees down instead of 90.
+        let want = if back_view {
+            let back = [
+                feet[0] - travel[0] * 1.15,
+                feet[1] + 0.45,
+                feet[2] - travel[1] * 1.15,
+            ];
+            (
+                logic::wrap_degrees(logic::yaw_to(eye, back) + state.noise[0] * 0.5),
+                (logic::pitch_to(eye, back) + state.noise[1]).clamp(-90.0, 90.0),
+            )
+        } else {
+            (
+                logic::wrap_degrees(logic::yaw_to(eye, hit) + state.noise[0] * 0.5),
+                (logic::pitch_to(eye, hit) + state.noise[1]).clamp(-90.0, 90.0),
+            )
+        };
         let yaw = logic::step_yaw(rotation[0], want.0, 35.0);
         let pitch = logic::step_pitch(rotation[1], want.1, 25.0);
         let _ = host.set_local_rotation(yaw, pitch);
-        if logic::angle_between((yaw, pitch), want) > 6.0 { return; }
+        // The back-turned view is decorative: placements keep flowing while it
+        // turns, so the player never outruns the blocks. Tower aiming still
+        // waits until the crosshair is really on the support face.
+        if !back_view && logic::angle_between((yaw, pitch), want) > 6.0 { return; }
         if now.wrapping_sub(state.next_click) >= u32::MAX / 2 { return; }
         let cps = f64_of(host, "scaffold_cps", 14.0).clamp(1.0, 20.0);
         let mut wait = (20.0 / cps * (0.85 + 0.3 * f64::from(scaffold_random(now, state)))).round().max(1.0);
@@ -2307,6 +2746,9 @@ impl Mod {
             building::use_on(support, face, cursor));
         if host.send_packet(packet).is_ok() {
             state.pending.push((target, now));
+            if back_view {
+                state.legit_until = now.wrapping_add(14);
+            }
         }
     }
 
@@ -2735,6 +3177,9 @@ impl Hooks for Mod {
             SettingSpec::toggle("esp3d", "Объёмные рамки", false),
             SettingSpec::toggle("tracers", "Линии к игрокам", false),
             SettingSpec::toggle("targethud", "Информация о цели", false),
+            SettingSpec::toggle("targethud_hearts", "Цель: сердца", true),
+            SettingSpec::toggle("autotool", "Автовыбор инструмента", false),
+            SettingSpec::toggle("waypoints", "Вейпоинты", true),
             SettingSpec::toggle("hitsound", "Звук удара", true),
             SettingSpec::toggle("watermark", "Логотип", true),
             SettingSpec::toggle("hud", "Информация", true),
@@ -2842,6 +3287,15 @@ impl Hooks for Mod {
         }
     }
 
+    /// Client-side `/waypoint` command, handled before the server sees it.
+    fn command(&self, host: &mut dyn ClientHost, event: &mut mod_api::CommandEvent<'_>) -> Flow {
+        if self.waypoint_command(host, event.command) {
+            event.cancelled = true;
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         let pressed = matches!(event.action, KeyAction::Press | KeyAction::Repeat);
         if !pressed {
@@ -2940,6 +3394,10 @@ impl Hooks for Mod {
         };
         SPIDER_WALL.store(wall, Relaxed);
         self.build_tick(host);
+        self.auto_tool(host);
+        if on(host, "waypoints") && host.playing() {
+            self.load_waypoints(host);
+        }
         self.track_motion(host);
         if on(host, "chatspam") {
             self.chat_spam(host);
@@ -3170,6 +3628,33 @@ impl Hooks for Mod {
             return;
         }
         if on(host, "scaffold") && !Self::menu_open(host) && host.observed_screen_id().is_none() {
+            // Legit bridge: while the camera is turned back down the path, the
+            // forward key still walks along the original travel direction.
+            let bridge = {
+                let state = self.building.lock().unwrap_or_else(|p| p.into_inner());
+                state.bridge_dir.map(|dir| (dir, state.legit_until))
+            };
+            if Self::scaffold_legit(host)
+                && holding_placeable(host)
+                && mapping_down(host, "key.forward")
+                && let Some((direction, until)) = bridge
+                && self.tick_now() < until
+                && let Some(camera) = host.camera()
+            {
+                let look = logic::look_vector(camera.yaw, 0.0);
+                let right = [look[2], 0.0, -look[0]];
+                let forward = direction[0] * look[0] + direction[1] * look[2];
+                let strafe = direction[0] * right[0] + direction[1] * right[2];
+                event.forward = forward as f32;
+                event.strafe = strafe as f32;
+                event.forward_key = forward > 0.1;
+                event.backward_key = forward < -0.1;
+                event.left_key = strafe < -0.1;
+                event.right_key = strafe > 0.1;
+                event.jump = false;
+                event.sprint = false;
+                return;
+            }
             if on(host, "bridge_walk") {
                 event.forward = 1.0;
                 event.strafe = 0.0;
@@ -4250,6 +4735,9 @@ impl Mod {
             y += 14.0;
         }
 
+        // Waypoints: list with distances and markers in the world.
+        self.draw_waypoints(host, batch, accent, w, h);
+
         // Potion status: the local player's active effects and their timers.
         if on(host, "potionhud")
             && let Some(player) = host.local_player()
@@ -4479,30 +4967,42 @@ impl Mod {
                     if let Some(head) = host.project([center[0], center[1] + 0.6, center[2]]) {
                         let sx = (head[0] + 1.0) * 0.5 * w;
                         let sy = (1.0 - head[1]) * 0.5 * h;
-                        let card = [sx + 12.0, sy - 18.0, 118.0, 32.0];
-                        if card[0] + card[2] < w && card[1] > 0.0 {
-                            glass(batch, card, 6.0, GLASS2, accent_glow(accent, 0x55));
-                            let name = if item.label.is_empty() {
-                                "target"
-                            } else {
-                                item.label.as_str()
-                            };
-                            batch.text(name, [card[0] + 7.0, card[1] + 5.0], TXT, false);
-                            let dm = logic::meters(dist);
-                            let dw = batch.text_width(&dm);
-                            batch.text(&dm, [card[0] + card[2] - dw - 7.0, card[1] + 5.0], TXT2, false);
-                            let hp = item.hp;
-                            let col = if hp > 0.6 {
-                                GOOD
-                            } else if hp > 0.3 {
-                                WARN
-                            } else {
-                                BAD
-                            };
-                            bar(batch, [card[0] + 7.0, card[1] + 20.0, card[2] - 14.0, 3.0], hp, col);
-                            if self.hit_flash.load(Relaxed) > 0 {
-                                round_outline(batch, card, 6.0, accent);
-                            }
+                        let hearts = on(host, "targethud_hearts");
+                        let card_w = if hearts { 186.0 } else { 128.0 };
+                        let card_h = if hearts { 54.0 } else { 34.0 };
+                        let mut cx = sx + 14.0;
+                        if cx + card_w > w - 4.0 {
+                            cx = sx - card_w - 14.0;
+                        }
+                        cx = cx.clamp(4.0, (w - card_w - 4.0).max(4.0));
+                        let cy = (sy - card_h * 0.5).clamp(4.0, (h - card_h - 4.0).max(4.0));
+                        let card = [cx, cy, card_w, card_h];
+                        glass(batch, card, 7.0, GLASS2, accent_glow(accent, 0x66));
+                        // Accent strip along the top edge.
+                        fill_round(batch, [card[0] + 7.0, card[1], card[2] - 14.0, 1.5], 0.75, accent);
+                        let raw_name = if item.label.is_empty() { "target" } else { item.label.as_str() };
+                        let dm = logic::meters(dist);
+                        let dw = batch.text_width(&dm);
+                        menu::text_fit(batch, raw_name, [card[0] + 9.0, card[1] + 7.0], card_w - dw - 22.0, TXT);
+                        batch.text(&dm, [card[0] + card_w - dw - 9.0, card[1] + 7.0], TXT2, false);
+                        let hp = item.hp;
+                        let col = if hp > 0.6 {
+                            GOOD
+                        } else if hp > 0.3 {
+                            WARN
+                        } else {
+                            BAD
+                        };
+                        if hearts {
+                            draw_hearts(batch, card[0] + 9.0, card[1] + 24.0, 1.65, 1.3, hp, 10);
+                            let points = format!("{:.1}", hp * 20.0);
+                            let pw = batch.text_width(&points);
+                            batch.text(&points, [card[0] + card_w - pw - 9.0, card[1] + 34.0], col, true);
+                        } else {
+                            bar(batch, [card[0] + 9.0, card[1] + 24.0, card[2] - 18.0, 3.0], hp, col);
+                        }
+                        if self.hit_flash.load(Relaxed) > 0 {
+                            round_outline(batch, card, 7.0, accent);
                         }
                     }
                 }

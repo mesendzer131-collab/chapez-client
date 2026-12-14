@@ -62,6 +62,11 @@ pub struct BuildState {
     pub next_click: u32,
     /// Feet position of the previous tick, for tower detection.
     pub last_feet: Option<[f64; 3]>,
+    /// Smoothed horizontal direction of travel, so a legit bridge can keep
+    /// facing back down the path while the blocks go out in front.
+    pub bridge_dir: Option<[f64; 2]>,
+    /// Tick until which the legit bridge still owns the camera and movement.
+    pub legit_until: u32,
     /// xorshift state for click and aim jitter; zero reseeds from the tick.
     pub rng: u64,
 }

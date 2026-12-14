@@ -19,11 +19,11 @@ PORTABLE = portable_runtime.payload().is_file()
 BASE = portable_runtime.home() if PORTABLE else Path(r"C:\altbuild")
 BASE.mkdir(parents=True, exist_ok=True)
 PREFS = BASE / "launcher-settings.json"
-BG = "#0b101b"
-CARD = "#121c2d"
-TEXT = "#edf5ff"
-MUTED = "#8194b0"
-ACCENT = "#64edc0"
+BG = "#090d16"
+CARD = "#131b2b"
+TEXT = "#f1f5ff"
+MUTED = "#91a0b9"
+ACCENT = "#b4f272"
 
 
 class Launcher(tk.Tk):
@@ -43,43 +43,51 @@ class Launcher(tk.Tk):
             pass
         canvas = tk.Canvas(self, width=960, height=600, bg=BG, highlightthickness=0)
         canvas.place(x=0, y=0)
-        canvas.create_rectangle(0, 0, 960, 4, fill=ACCENT, outline="")
+        for row in range(90, 540, 24):
+            for column in range(24, 528, 24):
+                canvas.create_oval(column, row, column+2, row+2, fill="#1b2637", outline="")
+        canvas.create_rectangle(0, 0, 960, 3, fill=ACCENT, outline="")
         canvas.create_text(42, 42, text="C /", fill=ACCENT, font=("Segoe UI", 24, "bold"), anchor="w")
         canvas.create_text(104, 42, text="CHAPEZ", fill=TEXT, font=("Segoe UI", 16, "bold"), anchor="w")
-        canvas.create_text(918, 42, text="CLIENT  /  26.3", fill=MUTED, font=("Segoe UI", 10), anchor="e")
+        canvas.create_oval(789, 37, 797, 45, fill=ACCENT, outline="")
+        canvas.create_text(918, 42, text="HORIZON 26.3", fill=MUTED, font=("Segoe UI", 10), anchor="e")
         canvas.create_line(42, 80, 918, 80, fill="#202d40")
-        canvas.create_text(44, 127, text="ТВОЙ МИР. ТВОИ ПРАВИЛА.", fill=ACCENT, font=("Segoe UI", 10, "bold"), anchor="w")
-        canvas.create_text(40, 205, text="Играй\nпо-своему.", fill=TEXT, font=("Segoe UI", 44, "bold"), anchor="w")
-        canvas.create_text(44, 310, text="Любимый ник. Знакомый мир.\nВсё готово к следующему приключению.", fill=MUTED, font=("Segoe UI", 12), anchor="w", width=420)
+        canvas.create_rectangle(42, 110, 245, 137, fill="#203022", outline="")
+        canvas.create_text(54, 123, text="ТВОЁ НОВОЕ ПРИКЛЮЧЕНИЕ", fill=ACCENT, font=("Segoe UI", 9, "bold"), anchor="w")
+        canvas.create_text(40, 212, text="Твой мир.\nТвой Chapez.", fill=TEXT, font=("Segoe UI", 42, "bold"), anchor="w")
+        canvas.create_text(44, 317, text="Знакомые блоки. Новые возможности.\nВыбери ник — и отправляйся в игру.", fill=MUTED, font=("Segoe UI", 12), anchor="w", width=440)
         # Isometric blocks, drawn locally so the EXE needs no remote artwork.
         def cube(x, y, size, top, left, right):
             half = size / 2
             canvas.create_polygon(x, y, x+size, y-half, x+2*size, y, x+size, y+half, fill=top, outline=BG, width=2)
             canvas.create_polygon(x, y, x+size, y+half, x+size, y+size*1.5, x, y+size, fill=left, outline=BG, width=2)
             canvas.create_polygon(x+size, y+half, x+2*size, y, x+2*size, y+size, x+size, y+size*1.5, fill=right, outline=BG, width=2)
-        cube(80, 435, 49, "#285c62", "#183440", "#204853")
-        cube(178, 435, 49, "#3b9d85", "#204f53", "#286e68")
-        cube(129, 362, 49, "#72edbc", "#308c79", "#48b494")
-        cube(276, 435, 49, "#263c5d", "#17253b", "#1e304b")
-        canvas.create_rectangle(540, 116, 918, 514, fill=CARD, outline="#24334a")
-        canvas.create_text(570, 153, text="НАЧАТЬ ИГРУ", fill=TEXT, font=("Segoe UI", 19, "bold"), anchor="w")
-        canvas.create_text(570, 192, text="Твой следующий спавн — в одном клике.", fill=MUTED, font=("Segoe UI", 10), anchor="w")
+        canvas.create_oval(69, 468, 425, 515, fill="#101a24", outline="")
+        cube(80, 435, 49, "#526343", "#28362b", "#364938")
+        cube(178, 435, 49, "#83aa55", "#3c5936", "#557741")
+        cube(129, 362, 49, "#b4f272", "#597f42", "#83b654")
+        cube(276, 435, 49, "#40516c", "#1c2b40", "#2b3c55")
+        canvas.create_polygon(560, 110, 898, 110, 918, 130, 918, 498, 898, 518, 560, 518, 540, 498, 540, 130, fill=CARD, outline="#29364a", smooth=True, splinesteps=20)
+        canvas.create_text(570, 153, text="Готов к игре?", fill=TEXT, font=("Segoe UI", 24, "bold"), anchor="w")
+        canvas.create_text(570, 192, text="Твоё приключение начинается здесь.", fill=MUTED, font=("Segoe UI", 10), anchor="w")
         canvas.create_text(570, 242, text="НИКНЕЙМ", fill=MUTED, font=("Segoe UI", 9, "bold"), anchor="w")
-        saved = "timur"
+        saved = "player"
         try:
             saved = json.loads(PREFS.read_text(encoding="utf-8")).get("name", saved)
         except (OSError, ValueError, AttributeError):
             pass
-        self.name = tk.StringVar(value=saved if isinstance(saved, str) else "timur")
+        self.name = tk.StringVar(value=saved if isinstance(saved, str) else "player")
         self.entry = tk.Entry(self, textvariable=self.name, font=("Segoe UI", 18), bg="#0c1422", fg=TEXT,
                               insertbackground=ACCENT, relief="flat", highlightthickness=1,
                               highlightbackground="#30445f", highlightcolor=ACCENT)
         self.entry.place(x=570, y=264, width=318, height=52)
         canvas.create_text(570, 336, text="1–16 латинских букв, цифр или _", fill=MUTED, font=("Segoe UI", 9), anchor="w")
         self.play = tk.Button(self, text="ИГРАТЬ   →", command=self.launch, font=("Segoe UI", 14, "bold"),
-                              bg=ACCENT, fg="#09251e", activebackground="#8ff8d4", activeforeground="#09251e",
+                              bg=ACCENT, fg="#192512", activebackground="#cbff96", activeforeground="#192512",
                               relief="flat", bd=0, cursor="hand2", disabledforeground="#41665b")
         self.play.place(x=570, y=370, width=318, height=56)
+        self.play.bind("<Enter>", lambda _: self.play.configure(bg="#cbff96"))
+        self.play.bind("<Leave>", lambda _: self.play.configure(bg=ACCENT))
         self.status = tk.Label(self, text="Готов к запуску", bg=CARD, fg=MUTED, font=("Segoe UI", 10),
                                anchor="nw", justify="left", wraplength=318)
         self.status.place(x=570, y=444, width=318, height=60)
@@ -110,7 +118,7 @@ class Launcher(tk.Tk):
         self.busy = True
         self.entry.configure(state="disabled")
         self.play.configure(state="disabled", text="ЗАПУСК…")
-        self.status.configure(text="Подготавливаем клиент и обновления…", fg=ACCENT)
+        self.status.configure(text="Открываем твой мир…", fg=ACCENT)
         threading.Thread(target=self.worker, args=(name,), daemon=True).start()
 
     def worker(self, name):
@@ -158,12 +166,24 @@ class Launcher(tk.Tk):
 if __name__ == "__main__":
     ctypes.windll.user32.SetProcessDPIAware()
     app = Launcher()
+    if "--autoplay" in sys.argv:
+        def autoplay():
+            try:
+                name = json.loads(PREFS.read_text(encoding="utf-8")).get("name", "")
+            except (OSError, ValueError, AttributeError):
+                name = ""
+            if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_]{1,16}", name):
+                app.name.set(name)
+                app.launch()
+        app.after(900, autoplay)
     if "--smoke-test" in sys.argv:
         def smoke():
             app.name.set("bad name!")
             app.launch()
             assert not app.busy
-            app.name.set("timur")
+            app.name.set("player")
+            app.lift()
+            app.attributes('-topmost', True)
             app.update()
             from PIL import ImageGrab
             ImageGrab.grab((app.winfo_rootx(), app.winfo_rooty(),

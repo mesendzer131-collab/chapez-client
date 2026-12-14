@@ -14,6 +14,9 @@ def payload():
 
 
 def home():
+    program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles')
+    if program_files:
+        return Path(program_files) / 'Chapez'
     return Path(os.environ['LOCALAPPDATA']) / 'Chapez'
 
 
@@ -22,9 +25,12 @@ def prepare(progress=lambda text: None):
     if not archive.is_file():
         raise RuntimeError('Embedded game archive is missing')
     home().mkdir(parents=True, exist_ok=True)
-    # Versioned directories keep an update away from running game libraries.
-    with archive.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    manifest = archive.with_name('game-manifest.json')
+    if manifest.is_file():
+        digest = json.loads(manifest.read_text(encoding='utf-8'))['sha256']
+    else:
+        with archive.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     destination = home() / 'versions' / digest[:16]
     marker = destination / '.complete'
     if not marker.exists():
@@ -45,10 +51,15 @@ def prepare(progress=lambda text: None):
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()
             if actual != library['sha256']:
                 raise RuntimeError('Native library hash mismatch: ' + library['file'])
-        marker.write_text(digest, encoding='ascii')
     game = home() / 'game'
     game.mkdir(exist_ok=True)
-    shutil.copytree(destination / 'content', game / 'horizon-native-mods/chapez_client', dirs_exist_ok=True)
+    content_marker = game / '.chapez-content-version'
+    if not content_marker.exists() or content_marker.read_text(encoding='ascii') != digest:
+        progress('Устанавливаем ресурсы игры…')
+        shutil.copytree(destination / 'content', game / 'horizon-native-mods/chapez_client', dirs_exist_ok=True)
+        content_marker.write_text(digest, encoding='ascii')
+    if not marker.exists():
+        marker.write_text(digest, encoding='ascii')
     return destination, game
 
 
