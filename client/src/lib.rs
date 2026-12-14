@@ -264,8 +264,6 @@ struct Mod {
     // Waypoints: `/waypoint <name>` stores the player's position.
     waypoints: Mutex<Vec<Waypoint>>,
     waypoints_loaded: AtomicBool,
-    // Last tick auto tool switched slots, to keep the choice stable.
-    autotool_tick: AtomicU32,
 }
 
 // ---- Modules -------------------------------------------------------------
@@ -1748,38 +1746,43 @@ impl Mod {
             return;
         }
         let Some(player) = host.local_player() else { return };
-        let Some(backend) = mod_api::backend_of(&*host) else { return };
-        let Some(selected) = backend.player_selected_slot(player) else { return };
-        let selected = selected as u32;
-        let inventory = backend.player_inventory_slots(player).unwrap_or_default();
-        let mut best: Option<(u32, i32)> = None;
-        let mut current = 0;
-        for (slot, stack) in &inventory {
-            if *slot >= 9 || stack.count() == 0 {
+        let entity = player.entity();
+        // `player_inventory_slots` is server-side only. Read the hotbar through
+        // the client's own inventory instead: choosing a slot is immediate and
+        // the game sends just the one final carried-item packet next tick.
+        let Some(selected) = player.selected_slot(host) else { return };
+        let mut best_slot = selected as u8;
+        let mut best_rank = 0;
+        let mut current_rank = 0;
+        for slot in 0..9u8 {
+            if host.select_hotbar_slot(slot).is_err() {
                 continue;
             }
-            let name = host.hover_name(stack).to_lowercase();
+            let Some(stack) = host.living(entity).and_then(|living| living.hand_item(host, Hand::Main)) else {
+                continue;
+            };
+            if stack.count() == 0 {
+                continue;
+            }
+            let name = host.hover_name(&stack).to_lowercase();
             let rank = if tool_held_kind(&name) == wanted {
                 10 + tool_material_rank(&name)
             } else {
                 0
             };
-            if *slot == selected {
-                current = rank;
+            if slot as usize == selected {
+                current_rank = rank;
             }
-            if rank > 0 && best.is_none_or(|(_, score)| rank > score) {
-                best = Some((*slot, rank));
+            if rank > best_rank {
+                best_rank = rank;
+                best_slot = slot;
             }
         }
-        let Some((slot, score)) = best else { return };
-        if score <= current {
-            return;
+        if best_slot as usize != selected {
+            let _ = host.select_hotbar_slot(best_slot);
         }
-        if self.tick_now().wrapping_sub(self.autotool_tick.load(Relaxed)) < 2 {
+        if best_rank <= current_rank {
             return;
-        }
-        if host.select_hotbar_slot(slot as u8).is_ok() {
-            self.autotool_tick.store(self.tick_now(), Relaxed);
         }
     }
 
