@@ -63,6 +63,8 @@ sliding over the top and front faces.
 - Custom winter title screen, account chip and offline account manager with
   procedural 8x8 skin preview and `account.json` persistence.
 - Glass block highlight: translucent faces, glowing edges and shimmer.
+- TargetHUD: compact minimal target plate — name, distance, mini pixel hearts
+  (or a thin HP bar when hearts are disabled), no numeric HP readout.
 - Seven categories: Combat, Movement, Visuals, HUD, Cosmetics, Misc and Configs.
 - Separate scrolling lists, readable choices, animated switches, descriptions and a live crosshair preview.
 - Crosshair shape, RGB, opacity, outline, center dot, line thickness and movement spread.

@@ -6885,23 +6885,34 @@ impl Mod {
                         let sx = (head[0] + 1.0) * 0.5 * w;
                         let sy = (1.0 - head[1]) * 0.5 * h;
                         let hearts = on(host, "targethud_hearts");
-                        let card_w = if hearts { 186.0 } else { 128.0 };
-                        let card_h = if hearts { 54.0 } else { 34.0 };
-                        let mut cx = sx + 14.0;
+                        let card_w = if hearts { 92.0 } else { 76.0 };
+                        let card_h = if hearts { 27.0 } else { 21.0 };
+                        let mut cx = sx + 10.0;
                         if cx + card_w > w - 4.0 {
-                            cx = sx - card_w - 14.0;
+                            cx = sx - card_w - 10.0;
                         }
                         cx = cx.clamp(4.0, (w - card_w - 4.0).max(4.0));
                         let cy = (sy - card_h * 0.5).clamp(4.0, (h - card_h - 4.0).max(4.0));
                         let card = [cx, cy, card_w, card_h];
-                        glass(batch, card, 7.0, GLASS2, accent_glow(accent, 0x66));
-                        // Accent strip along the top edge.
-                        fill_round(batch, [card[0] + 7.0, card[1], card[2] - 14.0, 1.5], 0.75, accent);
+                        // Compact minimal plate with a single accent tick.
+                        fill_round(batch, card, 4.0, 0xcc0b1220);
+                        round_outline(
+                            batch,
+                            card,
+                            4.0,
+                            if self.hit_flash.load(Relaxed) > 0 { accent } else { 0x26ffffff },
+                        );
+                        fill_round(
+                            batch,
+                            [card[0], card[1] + 4.0, 2.0, card_h - 8.0],
+                            1.0,
+                            accent,
+                        );
                         let raw_name = if item.label.is_empty() { "target" } else { item.label.as_str() };
                         let dm = logic::meters(dist);
                         let dw = batch.text_width(&dm);
-                        menu::text_fit(batch, raw_name, [card[0] + 9.0, card[1] + 7.0], card_w - dw - 22.0, TXT);
-                        batch.text(&dm, [card[0] + card_w - dw - 9.0, card[1] + 7.0], TXT2, false);
+                        menu::text_fit(batch, raw_name, [card[0] + 7.0, card[1] + 4.0], card_w - dw - 14.0, TXT);
+                        batch.text(&dm, [card[0] + card_w - dw - 6.0, card[1] + 4.0], TXT2, false);
                         let hp = item.hp;
                         let col = if hp > 0.6 {
                             GOOD
@@ -6911,15 +6922,9 @@ impl Mod {
                             BAD
                         };
                         if hearts {
-                            draw_hearts(batch, card[0] + 9.0, card[1] + 24.0, 1.65, 1.3, hp, 10);
-                            let points = format!("{:.1}", hp * 20.0);
-                            let pw = batch.text_width(&points);
-                            batch.text(&points, [card[0] + card_w - pw - 9.0, card[1] + 34.0], col, true);
+                            draw_hearts(batch, card[0] + 6.0, card[1] + 15.0, 0.8, 0.55, hp, 10);
                         } else {
-                            bar(batch, [card[0] + 9.0, card[1] + 24.0, card[2] - 18.0, 3.0], hp, col);
-                        }
-                        if self.hit_flash.load(Relaxed) > 0 {
-                            round_outline(batch, card, 7.0, accent);
+                            bar(batch, [card[0] + 6.0, card[1] + 15.0, card_w - 12.0, 2.0], hp, col);
                         }
                     }
                 }
