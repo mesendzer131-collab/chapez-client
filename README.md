@@ -1,5 +1,7 @@
 # Chapez Client & Launcher
 
+Сайт проекта (зимний дизайн, стекло и интерактивные демо): [mesendzer131-collab.github.io/chapez-client](https://mesendzer131-collab.github.io/chapez-client/).
+
 Исходники нативного клиента Chapez для Horizon 26.3 и Windows-лаунчера.
 
 ## Состав

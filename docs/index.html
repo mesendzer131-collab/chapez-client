@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chapez — Твой мир. Твой Chapez.</title>
+  <meta name="description" content="Chapez — нативный клиент и лаунчер для Horizon 26.3: Килаура V6 «Предикт» и «Фантайм», живая смена ника без перезапуска, неймтеги сквозь стены, кастомные скины, Kill Effects «Ракета» и зимнее меню.">
+  <meta name="theme-color" content="#070c18">
+  <meta property="og:title" content="Chapez — Твой мир. Твой Chapez.">
+  <meta property="og:description" content="Нативный клиент для Horizon 26.3: Килаура V6, живая смена ника, неймтеги сквозь стены, кастомные скины и зимнее меню.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mesendzer131-collab.github.io/chapez-client/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23b4f272'/%3E%3Cstop offset='1' stop-color='%237fe3ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23070c18'/%3E%3Cpath d='M32 10v44M14 21l36 22M50 21L14 43M24 13l8 7 8-7M24 51l8-7 8 7M11 30l9 2-2 9M53 30l-9 2 2 9' stroke='url(%23g)' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Атмосфера: сияние, звёзды, снег -->
+  <div class="aura" aria-hidden="true">
+    <span class="aura__blob aura__blob--mint"></span>
+    <span class="aura__blob aura__blob--ice"></span>
+    <span class="aura__blob aura__blob--violet"></span>
+  </div>
+  <canvas id="stars" class="stars" aria-hidden="true"></canvas>
+  <canvas id="snow" class="snow" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Навигация -->
+  <header class="nav" id="nav">
+    <a class="brand" href="#top" aria-label="Chapez — наверх">
+      <span class="brand__mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="26" height="26" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round">
+          <path d="M32 8v48M13 20l38 24M51 20 13 44M24 11l8 8 8-8M24 53l8-8 8 8M9 30l10 2-2 10M55 30l-10 2 2 10"/>
+        </svg>
+      </span>
+      <span class="brand__text">CHAPEZ</span>
+    </a>
+    <nav class="nav__links" id="navLinks" aria-label="Разделы">
+      <a href="#features">Возможности</a>
+      <a href="#demo">Демо</a>
+      <a href="#install">Установка</a>
+      <a href="https://github.com/mesendzer131-collab/chapez-client" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <a class="btn btn--mint btn--sm nav__cta" href="#install">Скачать</a>
+    <button class="nav__burger" id="burger" aria-label="Меню" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero__copy">
+        <div class="pill" data-reveal>
+          <span class="pill__dot"></span>
+          Horizon 26.3 · v1.0.9 · зима 2026
+        </div>
+        <h1 class="hero__title" data-reveal>
+          Твой мир.<br>
+          <span class="grad">Твой Chapez.</span>
+        </h1>
+        <p class="hero__lead" data-reveal>
+          Нативный клиент для Minecraft Horizon: боевые модули нового поколения,
+          живая смена ника без перезапуска, неймтеги сквозь стены и зимнее меню
+          в стекле. Скачал — установил — играешь.
+        </p>
+        <div class="hero__actions" data-reveal>
+          <a class="btn btn--mint btn--lg" href="#install">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 19h16"/></svg>
+            Скачать v1.0.9
+          </a>
+          <a class="btn btn--glass btn--lg" href="#features">Что внутри</a>
+        </div>
+        <ul class="hero__meta" data-reveal>
+          <li>Windows 10/11</li>
+          <li>2 установщика</li>
+          <li>Исходники открыты</li>
+        </ul>
+      </div>
+
+      <!-- Плавающая стеклянная карточка клиента -->
+      <div class="hero__visual" data-reveal data-parallax>
+        <div class="orb orb--one" aria-hidden="true"></div>
+        <div class="orb orb--two" aria-hidden="true"></div>
+        <div class="client-card glass" id="tiltCard">
+          <div class="client-card__bar">
+            <span class="dots"><i></i><i></i><i></i></span>
+            <span class="client-card__name">CHAPEZ <em>v1.0.9</em></span>
+            <span class="client-card__fps">144 FPS</span>
+          </div>
+          <div class="client-card__nick">
+            <span class="client-card__label">Профиль</span>
+            <span class="nick-ticker" id="heroNick" aria-live="off">GlacierCobra25</span>
+            <span class="live-badge"><i></i>LIVE</span>
+          </div>
+          <ul class="mods">
+            <li class="mods__item"><span class="mods__icon mods__icon--mint">⚔</span><span class="mods__label">Килаура V6</span><span class="mods__tag">ПРЕДИКТ</span><span class="switch switch--on"></span></li>
+            <li class="mods__item"><span class="mods__icon mods__icon--ice">◈</span><span class="mods__label">Неймтеги сквозь стены</span><span class="mods__tag">ВСЕ</span><span class="switch switch--on"></span></li>
+            <li class="mods__item"><span class="mods__icon mods__icon--mint">▣</span><span class="mods__label">Стекло блока</span><span class="mods__tag">ICE</span><span class="switch switch--on"></span></li>
+            <li class="mods__item"><span class="mods__icon mods__icon--violet">✦</span><span class="mods__label">Kill Effects</span><span class="mods__tag">РАКЕТА</span><span class="switch switch--on"></span></li>
+            <li class="mods__item"><span class="mods__icon mods__icon--ice">⌘</span><span class="mods__label">TargetHUD</span><span class="mods__tag">MINI</span><span class="switch"></span></li>
+          </ul>
+          <div class="client-card__foot">
+            <span>XYZ −93 · −60 · −25</span>
+            <span class="client-card__ping">12 ms</span>
+          </div>
+        </div>
+      </div>
+      <a class="scroll-hint" href="#features" aria-label="Листать вниз"><span></span></a>
+    </section>
+
+    <!-- Бегущая строка -->
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee__track">
+        <span>КИЛАУРА V6 · ПРЕДИКТ</span><i>✦</i><span>ЖИВАЯ СМЕНА НИКА</span><i>✦</i><span>НЕЙМТЕГИ СКВОЗЬ СТЕНЫ</span><i>✦</i><span>КАСТОМНЫЕ СКИНЫ</span><i>✦</i><span>KILL EFFECTS · РАКЕТА</span><i>✦</i><span>СТЕКЛО БЛОКА</span><i>✦</i><span>ЗИМНЕЕ МЕНЮ</span><i>✦</i>
+        <span>КИЛАУРА V6 · ПРЕДИКТ</span><i>✦</i><span>ЖИВАЯ СМЕНА НИКА</span><i>✦</i><span>НЕЙМТЕГИ СКВОЗЬ СТЕНЫ</span><i>✦</i><span>КАСТОМНЫЕ СКИНЫ</span><i>✦</i><span>KILL EFFECTS · РАКЕТА</span><i>✦</i><span>СТЕКЛО БЛОКА</span><i>✦</i><span>ЗИМНЕЕ МЕНЮ</span><i>✦</i>
+      </div>
+    </div>
+
+    <!-- ВОЗМОЖНОСТИ -->
+    <section class="section" id="features">
+      <div class="section__head" data-reveal>
+        <span class="eyebrow">Возможности</span>
+        <h2>Собран под <span class="grad">реальную игру</span></h2>
+        <p>Модули, которые реально работают в Horizon 26.3 — без пустых обещаний и лишнего шума в интерфейсе.</p>
+      </div>
+      <div class="cards">
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--mint">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>
+          </div>
+          <h3>Килаура V6: Предикт</h3>
+          <p>Смотрит, где цель окажется с учётом движения. За стеной заранее наводится над её верхом для крита или на ближайший свободный проём у края стены.</p>
+          <div class="tags"><span>ПРЕДИКТ</span><span>КРИТЫ</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--ice">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.2 5.4L20 9l-4.4 3.7L17 19l-5-3-5 3 1.4-6.3L4 9l5.8-.6z"/></svg>
+          </div>
+          <h3>Килаура V6: Фантайм</h3>
+          <p>Наводится с шумом по ближайшим видимым точкам хитбокса — живее и незаметнее. Криты включаются одним переключателем.</p>
+          <div class="tags"><span>ANTI-AIM</span><span>V2 / V3 / V5</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--mint">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M7 16l4-9 3 5 3-3 2 7"/><path d="M14 4h6v6"/></svg>
+          </div>
+          <h3>Живая смена ника</h3>
+          <p>Сохранил ник в менеджере аккаунтов — и он сразу в игре: неймтег, чат и Tab-лист. Без перезапуска, как подмена данных профиля на лету.</p>
+          <div class="tags"><span>БЕЗ РЕСТАРТА</span><span>LIVE</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--ice">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          </div>
+          <h3>Неймтеги сквозь стены</h3>
+          <p>Ники игроков и мобов видны через блоки. Имя игрока не дублируется с ESP, а настройка «цели» оставляет только мобов, если нужно.</p>
+          <div class="tags"><span>WALLS</span><span>ESP</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--violet">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c3 3 5 5 5 8a5 5 0 0 1-10 0c0-1.5.6-2.8 1.6-4 .3 1.4 1 2.2 2 2.6C10 6.4 10.8 4.2 12 2z"/><path d="M8 18c1 2 2.5 3 4 3s3-1 4-3"/></svg>
+          </div>
+          <h3>Kill Effects «Ракета»</h3>
+          <p>В цель влетает ракета с динамитом и взрывается: вспышка, фаербол, ударные кольца, обломки и дымовая колонна. Плюс классические стили эффектов.</p>
+          <div class="tags"><span>VFX</span><span>6 СТИЛЕЙ</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--ice">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 8.5 5v10L12 22l-8.5-5V7z"/><path d="M3.5 7 12 12l8.5-5M12 12v10"/></svg>
+          </div>
+          <h3>Стекло блока</h3>
+          <p>Блок под прицелом превращается в стеклянный куб: полупрозрачные грани, светящиеся рёбра и бегущий блик. Видно даже сквозь стены.</p>
+          <div class="tags"><span>HIGHLIGHT</span><span>SHIMMER</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--mint">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+          </div>
+          <h3>Кастомные скины</h3>
+          <p>Лаунчер собирает скин 64×64 из того же seed, что и превью в менеджере аккаунтов: лицо, причёска, одежда и обувь совпадают.</p>
+          <div class="tags"><span>64×64</span><span>SEED</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--violet">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+          </div>
+          <h3>Зимнее меню и аккаунты</h3>
+          <p>Главное меню — ночное небо, сияние, луна, горы, ели и падающий снег. Стеклянные кнопки, чип аккаунта и менеджер с случайным ником.</p>
+          <div class="tags"><span>WINTER UI</span><span>GLASS</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--ice">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+          </div>
+          <h3>HUD и TargetHUD</h3>
+          <p>Компактная карточка FPS, пинга и координат, мини-карточка цели с сердцами, CPS, броня и таймеры зелий. Всё можно выключить.</p>
+          <div class="tags"><span>HUD</span><span>MINIMAL</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--mint">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h6l3-10 3 10h6"/><path d="M3 7h4M17 7h4"/></svg>
+          </div>
+          <h3>Автомост V2 и Scaffold</h3>
+          <p>Мост над пропастью с разворотом спиной вперёд, башня в один блок, House Builder 5×5 и Auto Tool по блоку под прицелом.</p>
+          <div class="tags"><span>BUILD</span><span>16 CPS</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--violet">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </div>
+          <h3>Вейпоинты и поиск</h3>
+          <p>Метки в мире, расстояние в метрах, поиск сундуков до 1000 блоков с памятью за сеанс и маршрут по доступной поверхности.</p>
+          <div class="tags"><span>WAYPOINT</span><span>CHESTS</span></div>
+        </article>
+
+        <article class="card glass spotlight" data-reveal data-tilt>
+          <div class="card__icon card__icon--mint">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c3-5 6-5 9 0s6 5 9 0"/><path d="M3 7c3-3 6-3 9 0s6 3 9 0"/><path d="M3 17c3-3 6-3 9 0s6 3 9 0"/></svg>
+          </div>
+          <h3>Косметика и конфиги</h3>
+          <p>Геометрические крылья, плащ и нимб, следы и частицы, семь категорий настроек и слоты конфигов с быстрым применением.</p>
+          <div class="tags"><span>7 КАТЕГОРИЙ</span><span>СЛОТЫ</span></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ДЕМО -->
+    <section class="section" id="demo">
+      <div class="section__head" data-reveal>
+        <span class="eyebrow">Попробуй сам</span>
+        <h2>Фичи, которые <span class="grad">видно сразу</span></h2>
+        <p>Небольшие интерактивные демо — то же самое происходит и в игре.</p>
+      </div>
+
+      <div class="demo glass" data-reveal>
+        <div class="demo__tabs" role="tablist" aria-label="Демо-режимы">
+          <button class="demo__tab is-active" role="tab" aria-selected="true" data-tab="nick">Живой ник</button>
+          <button class="demo__tab" role="tab" aria-selected="false" data-tab="aura">Килаура V6</button>
+          <button class="demo__tab" role="tab" aria-selected="false" data-tab="rocket">Kill Effects</button>
+        </div>
+
+        <!-- Демо 1: живой ник -->
+        <div class="demo__pane is-active" data-pane="nick">
+          <div class="nickdemo">
+            <div class="nickdemo__controls">
+              <label for="nickInput">Новый ник</label>
+              <div class="nickdemo__form">
+                <input id="nickInput" type="text" maxlength="16" spellcheck="false" autocomplete="off" value="GlacierCobra25" placeholder="Введи ник">
+                <button class="btn btn--mint" id="nickApply" type="button">Сменить</button>
+              </div>
+              <p class="nickdemo__hint">A–Z, a–z, 0–9 и _. Нажми «Сменить» — ник обновится во всех трёх местах сразу, без перезапуска.</p>
+              <div class="nickdemo__chips">
+                <button type="button" class="chip" data-nick="SnowyWolf11">SnowyWolf11</button>
+                <button type="button" class="chip" data-nick="LunarFox31">LunarFox31</button>
+                <button type="button" class="chip" data-nick="FrostFox84">FrostFox84</button>
+              </div>
+            </div>
+            <div class="nickdemo__stage">
+              <div class="stage__world" aria-hidden="true">
+                <span class="stage__snow"></span>
+                <div class="nametag" id="demoNametag">
+                  <span class="nametag__text" id="tagName">GlacierCobra25</span>
+                  <span class="nametag__hp"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </div>
+                <div class="steve" aria-hidden="true">
+                  <span class="steve__head"></span>
+                  <span class="steve__body"></span>
+                </div>
+              </div>
+              <div class="stage__panels">
+                <div class="chatmock glass-soft">
+                  <span class="chatmock__title">Чат</span>
+                  <div class="chatmock__line"><b id="chatName">GlacierCobra25</b><span>привет, го в мир</span></div>
+                  <div class="chatmock__line chatmock__line--muted"><b>Server</b><span>GlacierCobra25 зашёл в игру</span></div>
+                </div>
+                <div class="tabmock glass-soft">
+                  <span class="tabmock__title">Tab · игроки</span>
+                  <div class="tabmock__row"><i></i><b id="tabName">GlacierCobra25</b><span>12 ms</span></div>
+                  <div class="tabmock__row tabmock__row--dim"><i></i><span>FrostFox84</span><span>34 ms</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Демо 2: килаура -->
+        <div class="demo__pane" data-pane="aura">
+          <div class="aurademo">
+            <div class="aurademo__copy">
+              <h3>Предикт против Фантайма</h3>
+              <p>Цель движется — прицел наводится туда, где она окажется. Переключи режим и посмотри на разницу.</p>
+              <div class="segmented" role="group" aria-label="Режим килауры">
+                <button class="segmented__btn is-active" data-aura="predict" type="button">V6: ПРЕДИКТ</button>
+                <button class="segmented__btn" data-aura="funtime" type="button">V6: ФАНТАЙМ</button>
+              </div>
+            </div>
+            <div class="aurademo__screen glass-soft">
+              <canvas id="auraCanvas" width="640" height="340" aria-label="Демонстрация наведения килауры"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Демо 3: ракета -->
+        <div class="demo__pane" data-pane="rocket">
+          <div class="rocketdemo">
+            <div class="rocketdemo__copy">
+              <h3>Kill Effects: «Ракета»</h3>
+              <p>В цель влетает ракета с динамитом, взрывается — и всё это в пиксельных частицах и кольцах ударной волны.</p>
+              <button class="btn btn--mint" id="rocketBtn" type="button">Запустить ракету</button>
+            </div>
+            <div class="rocketdemo__screen glass-soft" id="rocketStage">
+              <span class="rocket__trail" aria-hidden="true"></span>
+              <span class="rocket" id="rocket" aria-hidden="true">🚀</span>
+              <span class="target" id="rocketTarget" aria-hidden="true"></span>
+              <span class="boom" id="boom" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="boom__flash" aria-hidden="true"></span>
+              <span class="boom__smoke" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- СТАТИСТИКА -->
+    <section class="stats" data-reveal>
+      <div class="stat glass">
+        <span class="stat__num" data-count="165">0</span>
+        <span class="stat__label">настроек в меню</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat__num" data-count="7">0</span>
+        <span class="stat__label">категорий модулей</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat__num" data-count="6">0</span>
+        <span class="stat__label">версий Килауры</span>
+      </div>
+      <div class="stat glass">
+        <span class="stat__num" data-count="0">0</span>
+        <span class="stat__label">перезапусков для смены ника</span>
+      </div>
+    </section>
+
+    <!-- УСТАНОВКА -->
+    <section class="section" id="install">
+      <div class="section__head" data-reveal>
+        <span class="eyebrow">Установка</span>
+        <h2>Готово за <span class="grad">одну минуту</span></h2>
+        <p>Выбери установщик под свою задачу. Оба содержат клиент, лаунчер и подготовленные ресурсы.</p>
+      </div>
+
+      <div class="install">
+        <article class="install__card glass spotlight" data-reveal>
+          <div class="install__badge">РЕКОМЕНДУЕТСЯ</div>
+          <h3>Chapez All-in-One</h3>
+          <p class="install__desc">Запрашивает права администратора, ставит клиент в <code>C:\Program Files\Chapez</code> и создаёт ярлыки для всех пользователей.</p>
+          <a class="btn btn--mint btn--lg btn--block" href="https://github.com/mesendzer131-collab/chapez-client/releases/latest/download/Chapez.All-in-One.exe">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 19h16"/></svg>
+            Скачать для ПК
+          </a>
+          <a class="install__sha" href="https://github.com/mesendzer131-collab/chapez-client/releases/latest/download/Chapez.All-in-One.sha256" target="_blank" rel="noopener">sha256-контрольная сумма</a>
+        </article>
+
+        <article class="install__card glass spotlight" data-reveal>
+          <div class="install__badge install__badge--ice">БЕЗ ПРАВ АДМИНИСТРАТОРА</div>
+          <h3>Chapez All-in-One User</h3>
+          <p class="install__desc">Работает без прав администратора, ставит клиент в <code>%LOCALAPPDATA%\Chapez</code> и создаёт ярлыки только для текущего пользователя.</p>
+          <a class="btn btn--glass btn--lg btn--block" href="https://github.com/mesendzer131-collab/chapez-client/releases/latest/download/Chapez.All-in-One.User.exe">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 19h16"/></svg>
+            Скачать User-версию
+          </a>
+          <a class="install__sha" href="https://github.com/mesendzer131-collab/chapez-client/releases/latest/download/Chapez.All-in-One.User.sha256" target="_blank" rel="noopener">sha256-контрольная сумма</a>
+        </article>
+      </div>
+
+      <ol class="steps">
+        <li class="step glass" data-reveal>
+          <span class="step__num">01</span>
+          <h4>Скачай установщик</h4>
+          <p>Выбери обычную или User-версию — файлы лежат в последнем релизе на GitHub.</p>
+        </li>
+        <li class="step glass" data-reveal>
+          <span class="step__num">02</span>
+          <h4>Запусти и установи</h4>
+          <p>Установщик распакует клиент и сразу откроет лаунчер. Введи ник — игра запустится сама.</p>
+        </li>
+        <li class="step glass" data-reveal>
+          <span class="step__num">03</span>
+          <h4>Играй и меняй ник на лету</h4>
+          <p>Left Alt — меню модулей. Ник меняется прямо в игре через «Менеджер аккаунтов» на титульном экране.</p>
+        </li>
+      </ol>
+      <p class="install__note" data-reveal>Нужны Windows 10/11 и установленный Horizon 26.3. Установленные ранее версии автоматически не обновляются — следи за релизами.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      <div class="footer__brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="22" height="22" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><path d="M32 8v48M13 20l38 24M51 20 13 44M24 11l8 8 8-8M24 53l8-8 8 8M9 30l10 2-2 10M55 30l-10 2 2 10"/></svg>
+        </span>
+        <div>
+          <strong>CHAPEZ</strong>
+          <p>Твой мир. Твой Chapez.</p>
+        </div>
+      </div>
+      <nav class="footer__links" aria-label="Ссылки">
+        <a href="https://github.com/mesendzer131-collab/chapez-client" target="_blank" rel="noopener">Исходники</a>
+        <a href="https://github.com/mesendzer131-collab/chapez-client/releases" target="_blank" rel="noopener">Релизы</a>
+        <a href="https://github.com/mesendzer131-collab/chapez-client/blob/main/README.md" target="_blank" rel="noopener">README</a>
+        <a href="https://github.com/mesendzer131-collab/chapez-client/blob/main/client/VISUALS.md" target="_blank" rel="noopener">Документация</a>
+      </nav>
+    </div>
+    <p class="footer__small">Chapez — фанатский клиент для Horizon, не связан с Mojang или Microsoft. Работа модулей с античитом серверов не гарантируется; косметика видна только локально.</p>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
