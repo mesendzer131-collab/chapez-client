@@ -1,4 +1,4 @@
-"""Install the embedded game into this user's local application data."""
+"""Install the embedded game into Program Files or this user's local application data."""
 from pathlib import Path
 import hashlib
 import json
@@ -13,25 +13,27 @@ def payload():
     return Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'chapez-game.zip'
 
 
-def home():
-    program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles')
-    if program_files:
-        return Path(program_files) / 'Chapez'
+def home(scope='machine'):
+    if scope == 'machine':
+        program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles')
+        if program_files:
+            return Path(program_files) / 'Chapez'
     return Path(os.environ['LOCALAPPDATA']) / 'Chapez'
 
 
-def prepare(progress=lambda text: None):
+def prepare(progress=lambda text: None, scope='machine'):
     archive = payload()
     if not archive.is_file():
         raise RuntimeError('Embedded game archive is missing')
-    home().mkdir(parents=True, exist_ok=True)
+    base = home(scope)
+    base.mkdir(parents=True, exist_ok=True)
     manifest = archive.with_name('game-manifest.json')
     if manifest.is_file():
         digest = json.loads(manifest.read_text(encoding='utf-8'))['sha256']
     else:
         with archive.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    destination = home() / 'versions' / digest[:16]
+    destination = base / 'versions' / digest[:16]
     marker = destination / '.complete'
     if not marker.exists():
         destination.mkdir(parents=True, exist_ok=True)
@@ -51,7 +53,7 @@ def prepare(progress=lambda text: None):
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()
             if actual != library['sha256']:
                 raise RuntimeError('Native library hash mismatch: ' + library['file'])
-    game = home() / 'game'
+    game = base / 'game'
     game.mkdir(exist_ok=True)
     content_marker = game / '.chapez-content-version'
     if not content_marker.exists() or content_marker.read_text(encoding='ascii') != digest:
@@ -63,14 +65,15 @@ def prepare(progress=lambda text: None):
     return destination, game
 
 
-def launch(name, progress=lambda text: None):
+def launch(name, progress=lambda text: None, scope='machine'):
     running = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq horizon-client.exe', '/FO', 'CSV', '/NH'],
                              capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if b'"horizon-client.exe"' in running.stdout.lower():
         raise RuntimeError('A Horizon client is already running')
-    destination, game = prepare(progress)
+    destination, game = prepare(progress, scope)
     client = destination / 'client'
-    args = [str(client / 'horizon-ctl.exe'), '--socket', str(home() / 'control.json'),
+    base = home(scope)
+    args = [str(client / 'horizon-ctl.exe'), '--socket', str(base / 'control.json'),
             '--timeout', '90', 'launch', '--game', str(client / 'horizon-client.exe'),
             '--name', name, '--game-dir', str(game), '--home', str(game),
             '--resources', str(destination / 'resources'), '--render-distance', '4',

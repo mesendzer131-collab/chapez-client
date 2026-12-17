@@ -3,12 +3,25 @@ use super::*;
 
 pub(super) fn panel(draw: &mut dyn DrawContext, rect: [f32;4], accent: u32) {
     let [x,y,w,h] = rect;
-    for spread in [8.0,5.0,2.0] {
-        fill_round(draw,[x-spread,y-spread+3.0,w+spread*2.0,h+spread*2.0],RADIUS+spread,0x14000000);
+    
+    // Multiple shadow layers for cinematic depth
+    for (i, (spread, alpha)) in [(10.0, 0x06), (6.0, 0x10), (3.0, 0x18)].iter().enumerate() {
+        let offset = i as f32 * 1.5;
+        fill_round(draw,[x-spread,y-spread+offset,w+spread*2.0,h+spread*2.0],RADIUS+spread,(alpha << 24));
     }
-    glass(draw,rect,RADIUS,0xf00b1220,accent_glow(accent,0x50));
-    draw.fill_gradient([x+2.0,y+2.0,w-4.0,64.0],0x182a73c5,0x000b1220);
-    fill_round(draw,[x+16.0,y,w-32.0,1.5],0.75,accent_glow(accent,0xb0));
+    
+    // Main frosted glass effect with depth layers
+    glass(draw, rect, RADIUS, 0xf00b1420, accent_glow(accent, 0x60));
+    
+    // Top gradient highlight (simulates light refraction on glass)
+    draw.fill_gradient([x+2.0,y+2.0,w-4.0,56.0],0x1a2a73d5,0x000b1420);
+    
+    // Accent line separator with glow
+    fill_round(draw,[x+16.0,y,w-32.0,1.5],0.75,accent_glow(accent, 0xd0));
+    fill_round(draw,[x+16.0,y-0.5,w-32.0,0.5],0.75,accent_glow(accent, 0x40));
+    
+    // Inner border glow
+    fill_round(draw,[x+1.0,y+1.0,w-2.0,h-2.0],RADIUS-1.0,0x06ffffff);
 }
 
 impl Mod {

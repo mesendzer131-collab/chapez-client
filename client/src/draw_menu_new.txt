@@ -1,0 +1,496 @@
+    fn draw_menu(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext, mouse: [f32; 2]) {
+        let [w, h] = batch.size();
+        self.scr_w.store(w.to_bits(), Relaxed);
+        self.scr_h.store(h.to_bits(), Relaxed);
+        let accent = acc(host);
+        let g = grid(w, h);
+        let query = self
+            .search
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let expanded = *self.expanded.lock().unwrap_or_else(|p| p.into_inner());
+        let scrolls = *self.col_scroll.lock().unwrap_or_else(|p| p.into_inner());
+        let collapsed = *self.collapsed.lock().unwrap_or_else(|p| p.into_inner());
+        let sec = 0xaaffffffu32;
+        let ter = 0x66ffffffu32;
+
+        for (ci, list) in columns().iter().enumerate() {
+            let [x, y, cw, ch] = col_rect(g, ci);
+            let hov_col = point_in([x, y, cw, ch], mouse);
+            fill_round(
+                batch,
+                [x - 1.0, y + 3.0, cw + 2.0, ch + 3.0],
+                17.0,
+                0x16000000,
+            );
+            glass(
+                batch,
+                [x, y, cw, ch],
+                13.0,
+                if hov_col { 0x26ffffff } else { 0x1bffffff },
+                if hov_col { 0x3dffffff } else { 0x29ffffff },
+            );
+            // Glass sheen across the top edge.
+            batch.fill_gradient([x + 2.0, y + 2.0, cw - 4.0, 46.0], 0x12ffffff, 0x00ffffff);
+
+            if hov_col {
+                fill_round(batch, [x + 1.0, y + 1.0, cw - 2.0, COL_HEADER_H], 12.0, 0x07ffffff);
+            }
+            fill_round(batch, [x + 13.0, y + 8.0, 4.0, 4.0], 2.0, accent_glow(accent, 0xff));
+            batch.text(COL_NAMES[ci], [x + 22.0, y + 6.5], 0xf7ffffff, true);
+
+            let shown = list.iter().filter(|d| search_match(&query, d)).count();
+            let cnt = format!("{shown}");
+            let cntw = batch.text_width(&cnt);
+            batch.text(&cnt, [x + cw - cntw - 26.0, y + 7.0], ter, false);
+            batch.text(
+                if collapsed[ci] { ">" } else { "v" },
+                [x + cw - 13.0, y + 7.0],
+                0x8affffff,
+                false,
+            );
+            batch.fill(
+                [x + 12.0, y + COL_HEADER_H, cw - 24.0, 1.0],
+                0x12ffffff,
+            );
+
+            if collapsed[ci] {
+                continue;
+            }
+
+            let body_y = y + COL_HEADER_H + 1.0;
+            let body_h = ch - COL_HEADER_H - 2.0;
+            let rows = filtered(list, &query);
+            let (base, content) = list_geometry(&rows, expanded, body_h);
+            let sc = (scrolls[ci] as f32).min((content - body_h).max(0.0));
+
+            let clipped = batch
+                .push_clip([x + 1.0, body_y, cw - 2.0, body_h])
+                .is_ok();
+            if rows.is_empty() {
+                let txt = "Ничего не найдено";
+                let tw = batch.text_width(txt);
+                batch.text(
+                    txt,
+                    [x + (cw - tw) * 0.5, body_y + 16.0],
+                    ter,
+                    false,
+                );
+            }
+
+            let mut ry = body_y + 2.0 - sc;
+            for def in &rows {
+                let exp = expanded == Some(def.key);
+                let extra = if exp { expanded_extra(def.key) } else { 0.0 };
+                let rh = base + extra;
+                if ry + rh > body_y - 1.0 && ry < body_y + body_h {
+                    let row = [x + 6.0, ry, cw - 12.0, (base - 1.0).max(10.0)];
+                    let enabled = self.module_on(host, def.key);
+                    let action = is_action_module(def.key);
+                    let hover = point_in(row, mouse);
+                    if hover || enabled {
+                        fill_round(
+                            batch,
+                            row,
+                            6.0,
+                            if hover { 0x15ffffff } else { 0x08ffffff },
+                        );
+                    }
+                    let can_expand = !controls(def.key).is_empty();
+                    let reserve = if action { 18.0 } else { 44.0 };
+                    menu::text_fit(
+                        batch,
+                        def.label,
+                        [row[0] + 8.0, row[1] + (row[3] - 9.0) * 0.5],
+                        row[2] - reserve,
+                        if enabled {
+                            0xf7ffffff
+                        } else if hover {
+                            0xceffffff
+                        } else {
+                            0x8cffffff
+                        },
+                    );
+                    if !action {
+                        self.ui_switch(
+                            batch,
+                            [
+                                row[0] + row[2] - 31.0,
+                                row[1] + (row[3] - 10.0) * 0.5,
+                                20.0,
+                                10.0,
+                            ],
+                            def.key,
+                            enabled,
+                            accent,
+                        );
+                    } else if def.key == "sdk_info" {
+                        let q = "?";
+                        let qw = batch.text_width(q);
+                        batch.text(q, [row[0] + row[2] - qw - 8.0, row[1] + 3.0], ter, false);
+                    }
+                    if can_expand {
+                        batch.text(
+                            if exp { "v" } else { ">" },
+                            [row[0] + row[2] - 10.0, row[1] + (row[3] - 9.0) * 0.5],
+                            if exp { accent_glow(accent, 0xdd) } else { 0x55ffffff },
+                            false,
+                        );
+                    }
+
+                    if exp {
+                        let panel = [
+                            row[0] + 2.0,
+                            ry + base,
+                            row[2] - 4.0,
+                            (extra - 4.0).max(1.0),
+                        ];
+                        fill_round(batch, panel, 7.0, 0x0bffffff);
+                        round_outline(batch, panel, 7.0, 0x1fffffff);
+                        let mut cy = panel[1] + 3.0;
+                        for ctl in controls(def.key).iter() {
+                            self.inline_ctl(
+                                host,
+                                batch,
+                                ctl,
+                                panel[0] + 2.0,
+                                cy,
+                                panel[2] - 4.0,
+                                mouse,
+                                accent,
+                            );
+                            cy += ctl_h(ctl);
+                        }
+                    }
+                }
+                ry += rh;
+            }
+            if clipped {
+                let _ = batch.pop_clip();
+            }
+            if content > body_h + 0.5 {
+                menu::scrollbar(
+                    batch,
+                    [x + cw - 6.0, body_y + 4.0, 2.0, body_h - 8.0],
+                    sc as usize,
+                    content as usize,
+                    body_h as usize,
+                    accent,
+                );
+            }
+        }
+
+        // Floating close button.
+        let close = [g.x0 + g.total_w - 10.0, g.top - 16.0, 13.0, 13.0];
+        let hc = point_in(close, mouse);
+        fill_round(
+            batch,
+            close,
+            6.5,
+            if hc { 0x3dffffff } else { 0x1bffffff },
+        );
+        round_outline(
+            batch,
+            close,
+            6.5,
+            if hc { 0x66ffffff } else { 0x2bffffff },
+        );
+        let xw = batch.text_width("x");
+        batch.text(
+            "x",
+            [close[0] + (close[2] - xw) * 0.5, close[1] + 2.0],
+            if hc { 0xf7ffffff } else { 0x9effffff },
+            false,
+        );
+
+        // Search + settings capsule.
+        let cap = capsule_rect(g, w, h);
+        fill_round(
+            batch,
+            [cap[0] + 1.0, cap[1] + 3.0, cap[2] - 2.0, cap[3]],
+            16.0,
+            0x18000000,
+        );
+        glass(batch, cap, 16.0, 0x22ffffff, 0x3bffffff);
+        batch.fill_gradient(
+            [cap[0] + 2.0, cap[1] + 1.0, cap[2] - 4.0, cap[3] * 0.55],
+            0x14ffffff,
+            0x00ffffff,
+        );
+        let set_w = 118.0;
+        let search_w = cap[2] - set_w;
+        let focused = self.search_focus.load(Relaxed);
+        if focused {
+            round_outline(
+                batch,
+                [cap[0] + 1.0, cap[1] + 1.0, search_w - 1.0, cap[3] - 2.0],
+                15.0,
+                accent_glow(accent, 0x88),
+            );
+        }
+        let ix = cap[0] + 14.0;
+        let iy = cap[1] + 11.5;
+        round_outline(batch, [ix, iy, 7.0, 7.0], 3.5, sec);
+        batch.fill([ix + 6.0, iy + 6.0, 3.0, 1.2], sec);
+        let label = if query.is_empty() {
+            "Search".to_owned()
+        } else {
+            query.clone()
+        };
+        batch.text(
+            &label,
+            [ix + 15.0, cap[1] + 11.0],
+            if query.is_empty() { ter } else { 0xf7ffffff },
+            false,
+        );
+        if focused {
+            let tw = batch.text_width(&label);
+            batch.fill(
+                [ix + 15.0 + tw + 1.0, cap[1] + 10.0, 1.0, 12.0],
+                accent,
+            );
+        }
+        batch.fill(
+            [cap[0] + search_w, cap[1] + 8.0, 1.0, cap[3] - 16.0],
+            0x1fffffff,
+        );
+        let set_r = [cap[0] + search_w, cap[1], set_w, cap[3]];
+        let hset = point_in(set_r, mouse);
+        if hset {
+            fill_round(
+                batch,
+                [set_r[0] + 1.0, set_r[1] + 2.0, set_r[2] - 2.0, set_r[3] - 4.0],
+                14.0,
+                0x0dffffff,
+            );
+        }
+        let sx = set_r[0] + 13.0;
+        let sy = set_r[1] + 10.0;
+        let icon = if hset { 0xf7ffffff } else { sec };
+        for (dy, kx) in [(0.0f32, 7.0f32), (6.0, 2.0), (12.0, 5.0)] {
+            batch.fill([sx + 3.0, sy + dy, 10.0, 1.0], icon);
+            fill_round(batch, [sx + kx, sy + dy - 2.0, 5.0, 5.0], 2.5, icon);
+        }
+        batch.text(
+            "Настройки",
+            [set_r[0] + 31.0, set_r[1] + 11.0],
+            if hset { 0xf7ffffff } else { sec },
+            false,
+        );
+
+        // Hide all.
+        let ha = hide_all_rect(w, h);
+        let hha = point_in(ha, mouse);
+        glass(
+            batch,
+            ha,
+            12.0,
+            if hha { 0x2cffffff } else { 0x16ffffff },
+            if hha { 0x4dffffff } else { 0x29ffffff },
+        );
+        let hat = "Скрыть все";
+        let haw = batch.text_width(hat);
+        batch.text(
+            hat,
+            [ha[0] + (ha[2] - haw) * 0.5, ha[1] + 8.0],
+            if hha { 0xf7ffffff } else { 0x99ffffff },
+            false,
+        );
+
+        // Telegram.
+        let tg = telegram_rect(h);
+        let htg = point_in(tg, mouse);
+        glass(
+            batch,
+            tg,
+            12.0,
+            if htg { 0x26ffffff } else { 0x16ffffff },
+            if htg { 0x4dffffff } else { 0x29ffffff },
+        );
+        fill_round(
+            batch,
+            [tg[0] + 8.0, tg[1] + 6.0, 12.0, 12.0],
+            6.0,
+            accent_glow(accent, 0xd8),
+        );
+        batch.text("TG", [tg[0] + 9.5, tg[1] + 8.0], 0xff0b0d12, true);
+        batch.text(
+            "Наш Телеграм",
+            [tg[0] + 25.0, tg[1] + 8.0],
+            if htg { 0xf7ffffff } else { 0x99ffffff },
+            false,
+        );
+
+        // Toast message above the capsule.
+        let toast = self
+            .toast
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some((msg, at)) = toast {
+            if at.elapsed().as_secs_f32() < 2.5 {
+                let tw = batch.text_width(&msg);
+                let r = [
+                    ((w - tw) * 0.5 - 14.0).round(),
+                    cap[1] - 32.0,
+                    tw + 28.0,
+                    22.0,
+                ];
+                glass(batch, r, 12.0, 0x2affffff, 0x47ffffff);
+                batch.text(&msg, [r[0] + 14.0, r[1] + 7.0], 0xf7ffffff, false);
+            }
+        }
+
+        // Settings / profiles modal.
+        if self.settings_open.load(Relaxed) {
+            batch.fill([0.0, 0.0, w, h], 0x52000000);
+            let mr = settings_modal(w, h);
+            fill_round(
+                batch,
+                [mr[0] - 2.0, mr[1] + 4.0, mr[2] + 4.0, mr[3] + 4.0],
+                19.0,
+                0x20000000,
+            );
+            glass(batch, mr, 16.0, 0xdb11161d, 0x3bffffff);
+            batch.fill_gradient([mr[0] + 2.0, mr[1] + 1.0, mr[2] - 4.0, 60.0], 0x12ffffff, 0x00ffffff);
+            batch.text("Настройки", [mr[0] + 16.0, mr[1] + 11.0], 0xf7ffffff, true);
+            batch.text(
+                "Профили и оформление",
+                [mr[0] + 16.0, mr[1] + 23.0],
+                ter,
+                false,
+            );
+            for i in 0..3usize {
+                let c = [CYAN, VIOLET, ACID][i];
+                let r = [
+                    mr[0] + mr[2] - 66.0 + i as f32 * 14.0,
+                    mr[1] + 12.0,
+                    9.0,
+                    9.0,
+                ];
+                fill_round(batch, r, 4.5, c);
+                if host.setting_choice("accent").unwrap_or(0) as usize == i {
+                    round_outline(
+                        batch,
+                        [r[0] - 2.5, r[1] - 2.5, r[2] + 5.0, r[3] + 5.0],
+                        7.0,
+                        0xd9ffffff,
+                    );
+                }
+            }
+            let mclose = [mr[0] + mr[2] - 20.0, mr[1] + 9.0, 12.0, 12.0];
+            let hmc = point_in(mclose, mouse);
+            fill_round(
+                batch,
+                mclose,
+                6.0,
+                if hmc { 0x3dffffff } else { 0x14ffffff },
+            );
+            batch.text(
+                "x",
+                [mclose[0] + 4.0, mclose[1] + 2.0],
+                if hmc { 0xf7ffffff } else { 0x99ffffff },
+                false,
+            );
+            batch.fill(
+                [mr[0] + 14.0, mr[1] + 35.0, mr[2] - 28.0, 1.0],
+                0x14ffffff,
+            );
+
+            let body = [mr[0] + 8.0, mr[1] + 40.0, mr[2] - 16.0, mr[3] - 52.0];
+            let content = CONFIG_MODS.len() as f32 * 28.0 + 6.0;
+            let ms = (self.settings_scroll.load(Relaxed) as f32)
+                .min((content - body[3]).max(0.0));
+            let clipped = batch.push_clip(body).is_ok();
+            let mut my = body[1] + 4.0 - ms;
+            for def in CONFIG_MODS.iter() {
+                if my + 28.0 > body[1] && my < body[1] + body[3] {
+                    let row = [body[0] + 2.0, my, body[2] - 4.0, 26.0];
+                    let hrow = point_in(row, mouse);
+                    if hrow {
+                        fill_round(batch, row, 7.0, 0x10ffffff);
+                    }
+                    if slot_number(def.key).is_some() {
+                        menu::text_fit(
+                            batch,
+                            def.label,
+                            [row[0] + 10.0, row[1] + 9.0],
+                            row[2] - 150.0,
+                            0xb8ffffff,
+                        );
+                        let load_r = [row[0] + row[2] - 146.0, row[1] + 5.0, 66.0, 16.0];
+                        let save_r = [row[0] + row[2] - 76.0, row[1] + 5.0, 70.0, 16.0];
+                        let hl = point_in(load_r, mouse);
+                        let hs = point_in(save_r, mouse);
+                        fill_round(
+                            batch,
+                            load_r,
+                            6.0,
+                            if hl { 0x20ffffff } else { 0x0dffffff },
+                        );
+                        fill_round(
+                            batch,
+                            save_r,
+                            6.0,
+                            if hs { 0x20ffffff } else { 0x0dffffff },
+                        );
+                        round_outline(batch, load_r, 6.0, 0x2bffffff);
+                        round_outline(batch, save_r, 6.0, 0x2bffffff);
+                        batch.text("Загрузить", [load_r[0] + 9.0, load_r[1] + 5.0], accent, false);
+                        batch.text("Сохранить", [save_r[0] + 9.0, save_r[1] + 5.0], accent, false);
+                    } else {
+                        menu::text_fit(
+                            batch,
+                            def.label,
+                            [row[0] + 10.0, row[1] + 9.0],
+                            row[2] - 80.0,
+                            0xb8ffffff,
+                        );
+                        let action = if def.key.starts_with("preset_") {
+                            "Применить"
+                        } else {
+                            ">"
+                        };
+                        let aw = batch.text_width(action);
+                        batch.text(
+                            action,
+                            [row[0] + row[2] - aw - 10.0, row[1] + 9.0],
+                            accent,
+                            false,
+                        );
+                    }
+                }
+                my += 28.0;
+            }
+            if clipped {
+                let _ = batch.pop_clip();
+            }
+            if content > body[3] + 0.5 {
+                menu::scrollbar(
+                    batch,
+                    [mr[0] + mr[2] - 6.0, body[1] + 2.0, 2.0, body[3] - 4.0],
+                    ms as usize,
+                    content as usize,
+                    body[3] as usize,
+                    accent,
+                );
+            }
+            let msg = self
+                .config_msg
+                .lock()
+                .map(|m| m.clone())
+                .unwrap_or_default();
+            if !msg.is_empty() {
+                menu::text_fit(
+                    batch,
+                    &msg,
+                    [mr[0] + 16.0, mr[1] + mr[3] - 17.0],
+                    mr[2] - 32.0,
+                    accent,
+                );
+            }
+        }
+    }
+}
+

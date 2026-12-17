@@ -26,8 +26,8 @@ use mod_api::{
     Hooks, InputKeyEvent, IsLadderEvent, KeyAction, KeyRegistration, LivingFlyingSpeedEvent,
     LivingSpeedEvent, LoopContext, MouseButtonPostEvent, MouseScrollingEvent, MovementInputEvent, ParticleKey,
     ParticleOptions, Registrar, RegistrationContext, RenderFogEvent, RenderHandEvent, RenderLevelStage,
-    RenderLevelStageEvent,
-    ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    RenderLevelStageEvent, RenderLivingPreEvent,
+    ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
     ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
     ScreenRenderPostEvent,
     ScreenTransparentBackgroundEvent, SettingSpec, SoundPlay, Text, WorldDepth, WorldDrawContext,
@@ -75,6 +75,17 @@ static PK_SWEEP: OnceLock<ParticleKey> = OnceLock::new();
 static PK_SPARK: OnceLock<ParticleKey> = OnceLock::new();
 static PK_END_ROD: OnceLock<ParticleKey> = OnceLock::new();
 static PK_DUST: OnceLock<ParticleKey> = OnceLock::new();
+static PK_ASH: OnceLock<ParticleKey> = OnceLock::new();
+static PK_WHITE_ASH: OnceLock<ParticleKey> = OnceLock::new();
+static PK_SMOKE: OnceLock<ParticleKey> = OnceLock::new();
+static PK_LARGE_SMOKE: OnceLock<ParticleKey> = OnceLock::new();
+static PK_EXPLOSION: OnceLock<ParticleKey> = OnceLock::new();
+static PK_EXPLOSION_EMITTER: OnceLock<ParticleKey> = OnceLock::new();
+static PK_FIREWORK: OnceLock<ParticleKey> = OnceLock::new();
+static PK_FLASH: OnceLock<ParticleKey> = OnceLock::new();
+static PK_POOF: OnceLock<ParticleKey> = OnceLock::new();
+static PK_DUST_TRANSITION: OnceLock<ParticleKey> = OnceLock::new();
+static PK_FLAME: OnceLock<ParticleKey> = OnceLock::new();
 static WIND_ITEM: OnceLock<ItemKey> = OnceLock::new();
 static SWORD_ITEMS: OnceLock<Vec<ItemKey>> = OnceLock::new();
 
@@ -114,19 +125,64 @@ const VIEWS: [CameraType; 3] = [
     CameraType::ThirdPersonFront,
 ];
 
-// ---- Palette (dark glass, one accent) -----------------------------------
-const GLASS2: u32 = 0xe0182030;
-const GLASS3: u32 = 0xb0202a3c;
-const LINE: u32 = 0x0fffffff;
-const TXT: u32 = 0xffe8ecf2;
-const TXT2: u32 = 0xff8a94a6;
-const TXT3: u32 = 0xff4a5262;
+// ---- Enhanced Glassmorphism Palette -----------------------------------
+const GLASS_BG: u32 = 0xd80d1117;
+const GLASS_LIGHT: u32 = 0xe8182030;
+const GLASS_MID: u32 = 0xd0202a3c;
+// Older menu code still refers to the numbered glass shades.
+#[allow(dead_code)]
+const GLASS1: u32 = GLASS_BG;
+#[allow(dead_code)]
+const GLASS2: u32 = GLASS_LIGHT;
+#[allow(dead_code)]
+const GLASS3: u32 = GLASS_MID;
+const GLASS_DARK: u32 = 0xc0151820;
+const GLASS_HOVER: u32 = 0xf0252d38;
+const GLASS_ACTIVE: u32 = 0xf8303a46;
+
+// Glass borders & accents
+const BORDER_LIGHT: u32 = 0x20ffffff;
+const BORDER_MID: u32 = 0x1effffff;
+const BORDER_GLOW: u32 = 0x0effffff;
+
+// Enhanced typography
+const TXT: u32 = 0xfff0f4f9;
+const TXT_PRIMARY: u32 = 0xffe8ecf2;
+const TXT_SECONDARY: u32 = 0xffa0aab8;
+const TXT_TERTIARY: u32 = 0xff6b7684;
+const TXT_DISABLED: u32 = 0xff4a5262;
+// Older menu code still refers to the numbered text shades.
+#[allow(dead_code)]
+const TXT2: u32 = TXT_SECONDARY;
+#[allow(dead_code)]
+const TXT3: u32 = TXT_TERTIARY;
+
+// Status colors with glow
 const GOOD: u32 = 0xff4ade80;
 const WARN: u32 = 0xfffbbf24;
 const BAD: u32 = 0xfff87171;
+const INFO: u32 = 0xff3b82f6;
+
+// Accent colors
 const CYAN: u32 = 0xff22d3ee;
+const CYAN_LIGHT: u32 = 0xff67e8f9;
+const CYAN_DARK: u32 = 0xff06b6d4;
+
 const VIOLET: u32 = 0xffa78bfa;
+const VIOLET_LIGHT: u32 = 0xffc4b5fd;
+const VIOLET_DARK: u32 = 0xff8b5cf6;
+
 const ACID: u32 = 0xffa3e635;
+const ACID_LIGHT: u32 = 0xffbef264;
+const ACID_DARK: u32 = 0xff84cc16;
+
+// Semantic colors
+const SUCCESS: u32 = 0xff10b981;
+const ERROR: u32 = 0xffef4444;
+const WARNING: u32 = 0xfff59e0b;
+const PRIMARY: u32 = 0xff06b6d4;
+
+const LINE: u32 = 0x0fffffff;
 
 const RADIUS: f32 = 10.0;
 const ROW_H: f32 = 25.0;
@@ -148,6 +204,7 @@ const ESP_FILL: u32 = 1;
 const ESP_HP: u32 = 2;
 const ESP_3D: u32 = 4;
 const ESP_PLAYERS: u32 = 8;
+const ESP_NAMETAGS: u32 = 16;
 const ESP_MAX_ITEMS: usize = 256;
 
 struct EspItem {
@@ -192,6 +249,67 @@ struct DamageLabel {
 struct Waypoint {
     name: String,
     pos: [f64; 3],
+}
+
+/// Ticks a Hit Color flash lasts.
+const HIT_FX_TICKS: u32 = 8;
+/// Ticks the procedural Kill FX explosion and ash heap last.
+const DYING_FX_TICKS: u32 = 44;
+/// How long each Kill Effects style's procedural geometry lasts.
+const KILL_EVENT_TICKS: [u32; 5] = [13, 16, 16, 24, 24];
+const HITCOLOR_MODES: &[&str] = &["ЦВЕТ", "ГРАДИЕНТ", "RGB"];
+const KILL_EFFECT_STYLES: &[&str] = &["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ"];
+const PARTICLE_STYLES: &[&str] = &["КРИТ", "ЧАРЫ", "ИСКРЫ", "ПЫЛЬ", "ГРАДИЕНТ"];
+const PARTICLE_COLOR_MODES: &[&str] = &["ОСНОВНОЙ", "СВОЙ ЦВЕТ", "РАДУГА"];
+
+/// Box edges by corner index, matching the corner order used by `box_quads`
+/// and the ESP fill (`[x0y0z0, x1y0z0, x1y0z1, x0y0z1, x0y1z0, x1y1z0, x1y1z1, x0y1z1]`).
+const BOX_EDGES: [(usize, usize); 12] = [
+    (0, 1), (1, 2), (2, 3), (3, 0),
+    (4, 5), (5, 6), (6, 7), (7, 4),
+    (0, 4), (1, 5), (2, 6), (3, 7),
+];
+
+/// An entity tracked for the TNT fuse or end-crystal lifetime timers.
+#[derive(Clone, Copy)]
+struct TrackedTimer {
+    id: u32,
+    since: u32,
+    crystal: bool,
+    pos: [f64; 3],
+}
+
+#[derive(Clone, Copy)]
+struct HitFx {
+    entity: u32,
+    started: u32,
+    seed: u32,
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+/// A Kill Effects burst kept around so the world pass can give it procedural
+/// geometry (lightning, fireball, firework rays, cloud puffs or shards).
+#[derive(Clone, Copy)]
+struct KillEvent {
+    style: u8,
+    at: [f64; 3],
+    started: u32,
+    seed: u32,
+    accent: [f32; 3],
+}
+
+/// A living entity that is dying: its vanilla body is hidden and this record
+/// drives the procedural explosion, smoke and ash heap.
+#[derive(Clone, Copy)]
+struct DyingBody {
+    id: u32,
+    at: [f64; 3],
+    min: [f64; 3],
+    max: [f64; 3],
+    started: u32,
+    seed: u32,
+    effect_done: bool,
 }
 
 #[derive(Default)]
@@ -244,6 +362,15 @@ struct Mod {
     ctl_scroll: AtomicU32,
     ctl_sel: AtomicU32,
     switch_anim: Mutex<HashMap<String, (f32, Instant)>>,
+    // Multi-column ClickGUI state.
+    col_scroll: Mutex<[u32; 5]>,
+    collapsed: Mutex<[bool; 5]>,
+    expanded: Mutex<Option<&'static str>>,
+    search: Mutex<String>,
+    search_focus: AtomicBool,
+    settings_open: AtomicBool,
+    settings_scroll: AtomicU32,
+    toast: Mutex<Option<(String, Instant)>>,
     pending: AtomicU32,
     scr_w: AtomicU32,
     scr_h: AtomicU32,
@@ -264,6 +391,25 @@ struct Mod {
     // Waypoints: `/waypoint <name>` stores the player's position.
     waypoints: Mutex<Vec<Waypoint>>,
     waypoints_loaded: AtomicBool,
+    // Visual effects: hit flashes, pending hits from the render hook, kill
+    // effect events and dying bodies.
+    hit_fx: Mutex<Vec<HitFx>>,
+    pending_hits: Mutex<Vec<(u32, u32)>>,
+    kill_events: Mutex<Vec<KillEvent>>,
+    dying: Mutex<Vec<DyingBody>>,
+    // Visual state.
+    local_hp: AtomicU32,
+    timer_entities: Mutex<Vec<TrackedTimer>>,
+    pearl_item: OnceLock<ItemKey>,
+    breadcrumbs: Mutex<Vec<[f64; 3]>>,
+    // Custom title screen and the offline account manager.
+    acct_loaded: AtomicBool,
+    acct_open: AtomicBool,
+    acct_focus: AtomicBool,
+    acct_input: Mutex<String>,
+    acct_skin: AtomicU32,
+    acct_msg: Mutex<String>,
+    acct_msg_good: AtomicBool,
 }
 
 // ---- Modules -------------------------------------------------------------
@@ -295,7 +441,7 @@ static MOVEMENT_MODS: [ModDef; 6] = [
     ModDef { key: "fly", label: "Полёт", hint: "G" },
     ModDef { key: "speedhack", label: "Ускорение", hint: "V" },
 ];
-static RENDER_MODS: [ModDef; 22] = [
+static RENDER_MODS: [ModDef; 33] = [
     ModDef { key: "arrowdirection", label: "Направление стрел", hint: "-" },
     ModDef { key: "customsky", label: "Космическое небо", hint: "-" },
     ModDef { key: "esp", label: "Подсветка игроков", hint: "X" },
@@ -310,6 +456,7 @@ static RENDER_MODS: [ModDef; 22] = [
     ModDef { key: "staticfov", label: "Постоянный угол обзора", hint: "-" },
     ModDef { key: "clearfog", label: "Без тумана", hint: "-" },
     ModDef { key: "blockoverlay", label: "Выделение блока", hint: "-" },
+    ModDef { key: "glassblock", label: "Стекло блока", hint: "-" },
     ModDef { key: "glow", label: "Светящиеся контуры", hint: "-" },
     ModDef { key: "lowfire", label: "Низкий огонь", hint: "-" },
     ModDef { key: "clearwater", label: "Прозрачная вода", hint: "-" },
@@ -317,6 +464,16 @@ static RENDER_MODS: [ModDef; 22] = [
     ModDef { key: "guiblur", label: "Размытие меню", hint: "-" },
     ModDef { key: "particles", label: "Частицы удара", hint: "-" },
     ModDef { key: "killeffect", label: "Эффекты убийства", hint: "-" },
+    ModDef { key: "hitcolor", label: "Hit Color", hint: "-" },
+    ModDef { key: "killfx", label: "Kill FX", hint: "-" },
+    ModDef { key: "trails", label: "Следы", hint: "-" },
+    ModDef { key: "cosmetics", label: "Плащ и крылья", hint: "-" },
+    ModDef { key: "tnttimer", label: "Таймер TNT", hint: "-" },
+    ModDef { key: "crystaltimer", label: "Таймер кристаллов", hint: "-" },
+    ModDef { key: "pearlprediction", label: "Траектория жемчуга", hint: "-" },
+    ModDef { key: "nametags", label: "Имена через стены", hint: "-" },
+    ModDef { key: "chams", label: "Подсветка через стены", hint: "-" },
+    ModDef { key: "breadcrumbs", label: "Следы пути", hint: "-" },
     ModDef { key: "sdk_info", label: "Поддержка функций", hint: "?" },
 ];
 static HUD_MODS: [ModDef; 10] = [
@@ -442,6 +599,109 @@ fn hsl_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     (to(r1), to(g1), to(b1))
 }
 
+/// Read three 0..255 colour sliders as float RGB in 0..1.
+fn rgb255(host: &dyn ClientHost, r: &str, g: &str, b: &str, defaults: [f32; 3]) -> [f32; 3] {
+    [
+        (f64_of(host, r, f64::from(defaults[0])) / 255.0).clamp(0.0, 1.0) as f32,
+        (f64_of(host, g, f64::from(defaults[1])) / 255.0).clamp(0.0, 1.0) as f32,
+        (f64_of(host, b, f64::from(defaults[2])) / 255.0).clamp(0.0, 1.0) as f32,
+    ]
+}
+
+fn accent_rgb(host: &dyn ClientHost) -> [f32; 3] {
+    let c = acc(host);
+    [
+        ((c >> 16) & 255) as f32 / 255.0,
+        ((c >> 8) & 255) as f32 / 255.0,
+        (c & 255) as f32 / 255.0,
+    ]
+}
+
+/// Colours for one particle of the hit burst: the accent pair, the custom
+/// pair, or a rainbow slice. Sharpness bursts shift towards violet/cyan and
+/// swap the gradient direction.
+fn particle_colors(host: &dyn ClientHost, now: u32, i: u32, sharpness: bool) -> ([f32; 3], [f32; 3]) {
+    let mode = host.setting_choice("particle_color_mode").unwrap_or(0);
+    let (mut a, mut b) = match mode {
+        1 => (
+            rgb255(host, "particle_r", "particle_g", "particle_b", [90.0, 200.0, 255.0]),
+            rgb255(host, "particle_r2", "particle_g2", "particle_b2", [185.0, 110.0, 255.0]),
+        ),
+        2 => {
+            let t = now as f32 * 0.03 + i as f32 * 0.07;
+            (visuals::hue_rgb(t), visuals::hue_rgb(t + 0.22))
+        }
+        _ => {
+            let accent = accent_rgb(host);
+            (accent, visuals::mix_rgb(accent, [1.0, 1.0, 1.0], 0.6))
+        }
+    };
+    if sharpness {
+        a = visuals::mix_rgb(a, [0.78, 0.62, 1.0], 0.3);
+        b = visuals::mix_rgb(b, [0.55, 0.85, 1.0], 0.3);
+        std::mem::swap(&mut a, &mut b);
+    }
+    (a, b)
+}
+
+/// Hit Color palette as `(bottom, top, opacity)` for the current tick.
+fn hitcolor_palette(host: &dyn ClientHost, now: u32, seed: u32) -> ([f32; 3], [f32; 3], f32) {
+    let mode = host.setting_choice("hitcolor_mode").unwrap_or(0);
+    let alpha = (f64_of(host, "hitcolor_alpha", 60.0).clamp(5.0, 100.0) / 100.0) as f32;
+    let c1 = rgb255(host, "hitcolor_r", "hitcolor_g", "hitcolor_b", [255.0, 45.0, 140.0]);
+    let c2 = rgb255(host, "hitcolor_r2", "hitcolor_g2", "hitcolor_b2", [90.0, 200.0, 255.0]);
+    match mode {
+        1 => (c1, c2, alpha),
+        2 => {
+            let t = now as f32 * 0.035 + seed as f32 * 0.11;
+            (visuals::hue_rgb(t), visuals::hue_rgb(t + 0.16), alpha)
+        }
+        _ => (c1, visuals::mix_rgb(c1, [1.0, 1.0, 1.0], 0.35), alpha),
+    }
+}
+
+fn spawn_particle(host: &mut dyn ClientHost, key: &OnceLock<ParticleKey>, pos: [f64; 3], vel: [f64; 3]) {
+    if let Some(key) = key.get() {
+        let _ = host.add_particle(&ParticleOptions::simple(*key), pos, vel);
+    }
+}
+
+/// Whether the held weapon has the Sharpness enchantment: through its
+/// `minecraft:damage` effect component, with a name/tooltip fallback.
+fn weapon_has_sharpness(host: &dyn ClientHost, stack: &ItemStack) -> bool {
+    let resource = mod_api::ItemResource::of(stack);
+    if let Some(effect) = mod_api::EnchantmentEffect::new("minecraft:damage")
+        && resource.has_enchantment_effect(host, effect)
+    {
+        return true;
+    }
+    let name = host.hover_name(stack).to_lowercase();
+    if name.contains("sharpness") || name.contains("острота") {
+        return true;
+    }
+    let Some(lines) = resource.tooltip(host, false, false) else {
+        return false;
+    };
+    let mut plain = String::new();
+    for line in &lines {
+        if let mod_api::TooltipElement::Text(text, _) = line {
+            text_literals(text, &mut plain);
+            plain.push('\n');
+        }
+    }
+    let plain = plain.to_lowercase();
+    plain.contains("sharpness") || plain.contains("острота")
+}
+
+fn text_literals(text: &Text, out: &mut String) {
+    if let mod_api::text::TextContent::Literal(content) = &text.content {
+        out.push_str(content);
+    }
+    for child in &text.children {
+        text_literals(child, out);
+    }
+}
+
 /// Add the top and four sides of a box, `corners` ordered as
 /// `[x0y0z0, x1y0z0, x1y0z1, x0y0z1, x0y1z0, x1y1z0, x1y1z1, x0y1z1]`.
 fn faces(corners: &[[f64; 3]; 8], tint: u32, out: &mut Vec<WorldQuad>) {
@@ -539,14 +799,16 @@ fn set_choice(host: &dyn ClientHost, key: &str, index: u32) {
 
 const CFG_TOGGLES: &[&str] = &[
     "autototem", "ka_animals", "pearlchase", "arrowdirection", "customsky", "automine",
+    "automine_return", "automine_bridge", "automine_smooth",
+    "tnttimer", "crystaltimer", "pearlprediction", "nametags", "chams", "breadcrumbs",
     "killaura", "hvh", "hvh_crits", "hvh_spin", "hvh_bhop", "hvh_speedhack",
     "fullrange", "mace", "criticals", "reach_on", "sprint", "spider",
     "safewalk", "scaffold", "bridge_walk", "housebuilder", "fly", "fly_air", "speedhack", "esp", "esp3d",
     "tracers", "targethud", "targethud_hearts", "autotool", "waypoints", "hitsound", "watermark", "hud", "esp_box", "esp_hp",
     "esp_name", "esp3d_fill", "esp3d_hp", "sword", "critfx", "critfx_ring",
     "visualfx", "visualfx_marker", "visualfx_ring", "noclip", "chatspam", "fpsboost",
-    "zoom", "staticfov", "clearfog", "xhair", "blockoverlay", "trails", "keystrokes",
-    "cps", "potionhud", "killeffect", "glow", "lowfire", "clearwater", "armorhud",
+    "zoom", "staticfov", "clearfog", "xhair", "blockoverlay", "glassblock", "glass_edges", "glass_through", "glass_shimmer", "trails", "keystrokes",
+    "cps", "potionhud", "killeffect", "hitcolor", "killfx", "particle_crit", "particle_sharpness", "glow", "lowfire", "clearwater", "armorhud",
     "cosmetics", "chestfinder",
     "freelook", "clearlava", "guiblur", "particles", "modulelist", "scoreboard",
     "nickswitcher",
@@ -562,9 +824,13 @@ const CFG_RANGES: &[&str] = &[
     "hs_volume", "hs_pitch", "fr_range", "fr_height", "reach",
     "zoom_factor", "fov_lock", "xhair_size", "xhair_gap",
     "xhair_width", "xhair_r", "xhair_g", "xhair_b", "xhair_alpha",
-    "block_width", "block_fill", "particle_mult", "particle_scale", "freelook_distance",
+    "block_width", "block_fill", "glass_alpha", "glass_width", "particle_mult", "particle_scale", "freelook_distance",
+    "particle_r", "particle_g", "particle_b", "particle_r2", "particle_g2", "particle_b2",
+    "hitcolor_r", "hitcolor_g", "hitcolor_b", "hitcolor_r2", "hitcolor_g2", "hitcolor_b2",
+    "hitcolor_alpha",
+    "automine_target",
 ];
-const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "particle_style", "nick_style", "ka_version", "scaffold_ver"];
+const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "glass_color", "particle_style", "particle_color_mode", "hitcolor_mode", "nick_style", "ka_version", "scaffold_ver", "automine_trigger"];
 
 /// Values every built-in default setting sits at. `preset_reset` writes these
 /// back so a reset really returns the mod to a fresh install.
@@ -573,6 +839,8 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("bridge_walk", "true"), ("build_rate", "20"),
     ("scaffold_ver", "1"), ("scaffold_cps", "14"), ("scaffold_noise", "1.5"),
     ("autotool", "false"), ("waypoints", "true"), ("targethud_hearts", "true"),
+    ("automine_return", "true"), ("automine_bridge", "true"), ("automine_smooth", "true"),
+    ("automine_trigger", "0"), ("automine_target", "16"),
     ("hvh_crits", "true"), ("hvh_spin", "true"), ("hvh_bhop", "true"),
     ("hvh_speedhack", "true"), ("fly_air", "true"), ("hitsound", "true"),
     ("watermark", "true"), ("hud", "true"), ("esp_box", "true"),
@@ -591,7 +859,11 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("tracer_range", "128"), ("fpsboost", "false"),
     ("zoom", "true"), ("staticfov", "false"), ("clearfog", "false"), ("xhair", "false"),
     ("blockoverlay", "false"), ("trails", "false"), ("keystrokes", "false"),
-    ("cps", "false"), ("potionhud", "false"), ("killeffect", "false"),
+    ("glassblock", "true"), ("glass_color", "0"), ("glass_alpha", "16"),
+    ("glass_width", "2"), ("glass_edges", "true"), ("glass_through", "true"), ("glass_shimmer", "true"),
+    ("cps", "false"), ("potionhud", "false"), ("killeffect", "true"),
+    ("hitcolor", "true"), ("killfx", "true"),
+    ("particle_crit", "true"), ("particle_sharpness", "true"),
     ("zoom_factor", "3.0"), ("fov_lock", "70"), ("xhair_size", "4"), ("esp_targets", "0"),
     ("glow", "false"), ("lowfire", "false"), ("clearwater", "false"), ("armorhud", "false"),
     ("xhair_gap", "2"), ("xhair_style", "0"),
@@ -601,7 +873,7 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("speed", "1.0"), ("accent", "0"),
     ("freelook", "false"), ("clearlava", "false"), ("guiblur", "true"),
     ("nickswitcher", "false"), ("nick_style", "0"),
-    ("particles", "false"), ("modulelist", "true"), ("scoreboard", "false"),
+    ("particles", "true"), ("modulelist", "true"), ("scoreboard", "false"),
     ("xhair_outline", "true"), ("xhair_dot", "true"), ("xhair_dynamic", "true"),
     ("hud_ping", "true"), ("hud_coords", "true"), ("hud_facing", "true"),
     ("armor_hands", "true"), ("trail_moving", "true"),
@@ -609,6 +881,13 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("xhair_alpha", "100"), ("xhair_color", "0"), ("block_color", "0"),
     ("block_width", "2.5"), ("block_fill", "12"),
     ("particle_mult", "2"), ("particle_scale", "0.8"), ("particle_style", "0"),
+    ("particle_color_mode", "0"),
+    ("particle_r", "90"), ("particle_g", "200"), ("particle_b", "255"),
+    ("particle_r2", "185"), ("particle_g2", "110"), ("particle_b2", "255"),
+    ("hitcolor_mode", "0"),
+    ("hitcolor_r", "255"), ("hitcolor_g", "45"), ("hitcolor_b", "140"),
+    ("hitcolor_r2", "90"), ("hitcolor_g2", "200"), ("hitcolor_b2", "255"),
+    ("hitcolor_alpha", "60"),
     ("freelook_distance", "4"),
 ];
 
@@ -790,7 +1069,7 @@ fn apply_preset(host: &dyn ClientHost, name: &str) {
             set_on(host, "visualfx", true);
             set_num(host, "esp_range", 64.0, 4.0);
             set_num(host, "esp3d_range", 96.0, 4.0);
-            for key in ["hud", "modulelist", "xhair", "keystrokes", "cps", "armorhud", "potionhud", "lowfire", "clearwater", "guiblur", "blockoverlay", "particles", "killeffect"] {
+            for key in ["hud", "modulelist", "xhair", "keystrokes", "cps", "armorhud", "potionhud", "lowfire", "clearwater", "guiblur", "blockoverlay", "particles", "killeffect", "hitcolor", "killfx", "particle_crit", "particle_sharpness"] {
                 set_on(host, key, true);
             }
         }
@@ -897,8 +1176,14 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Info("БЛОК", "Подсветка блока, куда попадёт стрела"),
         ],
         "customsky" => vec![Ctl::Info("НЕБО", "Фиолетовый купол со звёздами")],
-        "automine" => vec![Ctl::Info("ДОБЫЧА", "Возьмите железную кирку или лучше"),
-            Ctl::Info("ПОИСК", "Руда в загруженных блоках рядом")],
+        "automine" => vec![
+            Ctl::Toggle("automine_return", "RETURN HOME"),
+            Ctl::Choice("automine_trigger", "RETURN TRIGGER", &["ИНВЕНТАРЬ", "ПРОЧНОСТЬ", "АЛМАЗЫ"]),
+            Ctl::Slider("automine_target", "АЛМАЗОВ ДО ВОЗВРАТА", 1.0, 64.0, 1.0),
+            Ctl::Toggle("automine_bridge", "SMART BRIDGING"),
+            Ctl::Toggle("automine_smooth", "SMOOTH MOVEMENT"),
+            Ctl::Info("ЦИКЛ", "Точка старта запоминается при включении"),
+        ],
         "criticals" => vec![Ctl::Info("КРИТ V1", "Подход: прыжок и удар на спаде")],
         "hvh" => vec![
             Ctl::Toggle("reach_on", "УВЕЛИЧЕННАЯ ДАЛЬНОСТЬ"),
@@ -976,10 +1261,67 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Slider("block_width", "ТОЛЩИНА", 1.0, 5.0, 0.5),
             Ctl::Slider("block_fill", "ЗАЛИВКА %", 0.0, 60.0, 2.0),
         ],
+        "glassblock" => vec![
+            Ctl::Choice("glass_color", "ЦВЕТ", &["ОСНОВНОЙ", "БЕЛЫЙ", "ЛЕДЯНОЙ", "ФИОЛЕТОВЫЙ"]),
+            Ctl::Slider("glass_alpha", "ЗАЛИВКА %", 4.0, 40.0, 1.0),
+            Ctl::Slider("glass_width", "ТОЛЩИНА", 1.0, 5.0, 0.5),
+            Ctl::Toggle("glass_edges", "СВЕТЯЩИЕСЯ КРАЯ"),
+            Ctl::Toggle("glass_through", "СКВОЗЬ СТЕНЫ"),
+            Ctl::Toggle("glass_shimmer", "БЛИК"),
+            Ctl::Info("СТЕКЛО", "Грани и контур блока под прицелом"),
+        ],
         "particles" => vec![
-            Ctl::Choice("particle_style", "СТИЛЬ", &["КРИТ", "ИСКРЫ", "ПЫЛЬ"]),
+            Ctl::Choice("particle_style", "СТИЛЬ", PARTICLE_STYLES),
+            Ctl::Choice("particle_color_mode", "ЦВЕТ", PARTICLE_COLOR_MODES),
             Ctl::Slider("particle_mult", "МНОЖИТЕЛЬ", 1.0, 5.0, 0.5),
-            Ctl::Slider("particle_scale", "РАЗМЕР ПЫЛИ", 0.2, 2.0, 0.1),
+            Ctl::Slider("particle_scale", "РАЗМЕР", 0.2, 2.0, 0.1),
+            Ctl::Toggle("particle_crit", "ЧАСТИЦЫ КРИТА"),
+            Ctl::Toggle("particle_sharpness", "ЧАСТИЦЫ ОСТРОТЫ"),
+            Ctl::Slider("particle_r", "КРАСНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("particle_g", "ЗЕЛЁНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("particle_b", "СИНИЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("particle_r2", "КРАСНЫЙ 2", 0.0, 255.0, 1.0),
+            Ctl::Slider("particle_g2", "ЗЕЛЁНЫЙ 2", 0.0, 255.0, 1.0),
+            Ctl::Slider("particle_b2", "СИНИЙ 2", 0.0, 255.0, 1.0),
+        ],
+        "hitcolor" => vec![
+            Ctl::Choice("hitcolor_mode", "РЕЖИМ", HITCOLOR_MODES),
+            Ctl::Slider("hitcolor_alpha", "ПРОЗРАЧНОСТЬ %", 5.0, 100.0, 5.0),
+            Ctl::Slider("hitcolor_r", "КРАСНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("hitcolor_g", "ЗЕЛЁНЫЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("hitcolor_b", "СИНИЙ", 0.0, 255.0, 1.0),
+            Ctl::Slider("hitcolor_r2", "КРАСНЫЙ 2", 0.0, 255.0, 1.0),
+            Ctl::Slider("hitcolor_g2", "ЗЕЛЁНЫЙ 2", 0.0, 255.0, 1.0),
+            Ctl::Slider("hitcolor_b2", "СИНИЙ 2", 0.0, 255.0, 1.0),
+            Ctl::Info("ВСПЫШКА", "Цветная рамка и частицы при уроне"),
+        ],
+        "killfx" => vec![
+            Ctl::Info("ТЕЛО", "Ванильная анимация смерти скрыта"),
+            Ctl::Info("ВЗРЫВ", "Огонь, дым, искры и куча пепла"),
+        ],
+        "tnttimer" => vec![
+            Ctl::Info("ТАЙМЕР", "Отсчёт до взрыва над TNT"),
+            Ctl::Info("ОЦЕНКА", "80 тиков с момента появления"),
+        ],
+        "crystaltimer" => vec![
+            Ctl::Info("ТАЙМЕР", "Время жизни кристалла над ним"),
+            Ctl::Info("ЦВЕТ", "Зелёный — свежий, красный — долгий"),
+        ],
+        "pearlprediction" => vec![
+            Ctl::Info("ЖЕМЧУГ", "Держите жемчуг в руке"),
+            Ctl::Info("ЛИНИЯ", "Дуга полёта и точка падения"),
+        ],
+        "nametags" => vec![
+            Ctl::Info("ИМЕНА", "Ник, здоровье и дистанция"),
+            Ctl::Info("РАДИУС", "До 256 блоков через стены"),
+        ],
+        "chams" => vec![
+            Ctl::Info("ПОДСВЕТКА", "Цветные силуэты сквозь стены"),
+            Ctl::Info("ЦВЕТ", "Основной цвет из настроек"),
+        ],
+        "breadcrumbs" => vec![
+            Ctl::Info("СЛЕД", "Линия последних точек пути"),
+            Ctl::Info("ОЧИСТКА", "При выключении функции"),
         ],
         "freelook" => vec![Ctl::Slider("freelook_distance", "РАССТОЯНИЕ", 1.0, 6.0, 0.5)],
         "hud" => vec![
@@ -991,7 +1333,7 @@ fn controls(key: &str) -> Vec<Ctl> {
         "killeffect" => vec![Ctl::Choice(
             "killeffect_style",
             "СТИЛЬ",
-            &["ИСКРЫ", "ФЕЙЕРВЕРК"],
+            KILL_EFFECT_STYLES,
         )],
         "trails" => vec![
             Ctl::Choice("trail_style", "СТИЛЬ", &["ТОЧКИ", "ЛИНИЯ"]),
@@ -1105,13 +1447,195 @@ fn visible_controls(l: Lay) -> usize {
     (ctl_area(l)[3] / CTL_STEP).floor().max(1.0) as usize
 }
 
+// ---- Multi-column ClickGUI layout ---------------------------------------
+
+const COL_NAMES: [&str; 5] = ["Combat", "Movement", "Render", "Player", "Misc"];
+const COL_GAP: f32 = 6.0;
+const COL_HEADER_H: f32 = 18.0;
+const ROW_MIN_H: f32 = 13.0;
+const ROW_MAX_H: f32 = 15.0;
+
+/// Fixed compact row height; columns grow with their content instead of
+/// stretching to the screen.
+fn list_row_h(_body_h: f32, _n: usize) -> f32 {
+    14.0
+}
+
+fn controls_height(key: &str) -> f32 {
+    controls(key).iter().map(ctl_h).sum()
+}
+
+/// Extra height an expanded row needs below its title line.
+fn expanded_extra(key: &str) -> f32 {
+    10.0 + controls_height(key)
+}
+
+/// Row height and total content height for one column.
+fn list_geometry(rows: &[&ModDef], expanded: Option<&str>, body_h: f32) -> (f32, f32) {
+    let base = list_row_h(body_h, rows.len());
+    let content = rows
+        .iter()
+        .map(|d| {
+            if expanded == Some(d.key) {
+                base + expanded_extra(d.key)
+            } else {
+                base
+            }
+        })
+        .sum::<f32>()
+        + 8.0;
+    (base, content)
+}
+
+fn columns() -> [&'static [ModDef]; 5] {
+    [
+        &COMBAT_MODS,
+        &MOVEMENT_MODS,
+        &RENDER_MODS,
+        &HUD_MODS,
+        &MISC_MODS,
+    ]
+}
+
+#[derive(Clone, Copy)]
+struct Grid {
+    top: f32,
+    col_w: f32,
+    col_h: f32,
+    x0: f32,
+    total_w: f32,
+}
+
+fn grid(w: f32, h: f32) -> Grid {
+    let margin = 14.0;
+    // Five narrow columns in one row, like the compact reference layout.
+    let col_w = ((w - 2.0 * margin - COL_GAP * 4.0) / 5.0).clamp(118.0, 168.0);
+    let total_w = col_w * 5.0 + COL_GAP * 4.0;
+    let x0 = ((w - total_w) * 0.5).round();
+    let top = (h * 0.05).clamp(12.0, 30.0).round();
+    // Maximum height a column may use; each column then shrinks to its rows.
+    let col_h = (h - top - 52.0).clamp(100.0, 640.0);
+    Grid {
+        top,
+        col_w,
+        col_h,
+        x0,
+        total_w,
+    }
+}
+
+/// Height of one column: header plus its rows, capped by the screen.
+fn column_height(g: Grid, rows: &[&ModDef], expanded: Option<&str>) -> f32 {
+    if rows.is_empty() {
+        return COL_HEADER_H + 22.0;
+    }
+    let base = list_row_h(g.col_h, rows.len());
+    let content = rows
+        .iter()
+        .map(|d| base + if expanded == Some(d.key) { expanded_extra(d.key) } else { 0.0 })
+        .sum::<f32>()
+        + 6.0;
+    (COL_HEADER_H + 2.0 + content).clamp(COL_HEADER_H + 22.0, g.col_h)
+}
+
+fn column_rect(g: Grid, i: usize, rows: &[&ModDef], expanded: Option<&str>) -> [f32; 4] {
+    [
+        g.x0 + i as f32 * (g.col_w + COL_GAP),
+        g.top,
+        g.col_w,
+        column_height(g, rows, expanded),
+    ]
+}
+
+fn col_rect(g: Grid, i: usize) -> [f32; 4] {
+    [
+        g.x0 + i as f32 * (g.col_w + COL_GAP),
+        g.top,
+        g.col_w,
+        g.col_h,
+    ]
+}
+
+fn capsule_rect(g: Grid, w: f32, h: f32) -> [f32; 4] {
+    let cw = (g.total_w * 0.5).clamp(280.0, 390.0).min(w - 40.0);
+    [((w - cw) * 0.5).round(), h - 38.0, cw, 27.0]
+}
+
+fn hide_all_rect(w: f32, h: f32) -> [f32; 4] {
+    [w - 18.0 - 98.0, h - 35.0, 98.0, 22.0]
+}
+
+fn telegram_rect(h: f32) -> [f32; 4] {
+    [18.0, h - 35.0, 126.0, 22.0]
+}
+
+fn settings_modal(w: f32, h: f32) -> [f32; 4] {
+    let mw = 430.0_f32.min(w - 60.0);
+    let mh = 452.0_f32.min(h - 80.0);
+    [
+        ((w - mw) * 0.5).round(),
+        ((h - mh) * 0.5).round(),
+        mw,
+        mh,
+    ]
+}
+
+fn ctl_h(ctl: &Ctl) -> f32 {
+    match ctl {
+        Ctl::Toggle(..) => 18.0,
+        Ctl::Slider(..) => 22.0,
+        Ctl::Choice(..) => 24.0,
+        Ctl::Button(_) => 20.0,
+        Ctl::Info(..) => 18.0,
+    }
+}
+
+fn is_action_module(key: &str) -> bool {
+    key.starts_with("preset_")
+        || key.starts_with("slot")
+        || key == "sdk_info"
+        || key == "config_info"
+}
+
+fn search_match(query: &str, def: &ModDef) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let q = query.to_lowercase();
+    def.key.to_lowercase().contains(&q)
+        || def.label.to_lowercase().contains(&q)
+        || module_description(def.key).to_lowercase().contains(&q)
+}
+
+fn filtered<'a>(list: &'a [ModDef], query: &str) -> Vec<&'a ModDef> {
+    list.iter().filter(|d| search_match(query, d)).collect()
+}
+
+fn key_char(key: &str) -> Option<char> {
+    let name = key.strip_prefix("key.keyboard.")?;
+    if name.len() == 1 {
+        let c = name.chars().next()?;
+        if c.is_ascii_alphanumeric() {
+            return Some(c.to_ascii_lowercase());
+        }
+    }
+    match name {
+        "space" => Some(' '),
+        "minus" => Some('-'),
+        "period" => Some('.'),
+        "slash" => Some('/'),
+        "backslash" => Some('\\'),
+        _ => None,
+    }
+}
+
 fn module_description(key: &str) -> &'static str {
     match key {
         "preset_funtime" => "Килаура с автопрыжком, обычная дальность 3 блока и автототем. Нажмите применить.",
         "preset_autocrit" => "Готовый автобой: наведение, прыжок и удар по откату. Дальность 3 блока. Нажмите применить.",
         "preset_v2" => "Килаура: автопрыжок и крит на падении по откату.",
         "preset_bedwars" => "BedWars: V5 килаура (с края — сразу, иначе крит), автомост V2 с пакетами и плавной наводкой, автототем и перл включены.",
-        "automine" => "Ищет алмазы рядом и строит путь с добычей препятствий. Не видит скрытые сервером руды. Останавливается у жидкостей и опасных обрывов.",
+        "automine" => "Идёт по синей линии к алмазам, сам копает руду и возвращается обратно на точку старта. Маячок отмечает место старта. Не видит скрытые сервером руды и обходит опасные блоки.",
         "killaura" => "Автоматически наводится, прыгает и бьёт только на падении по полному откату оружия.",
         "criticals" => "Крит V1: подойдите к игроку — автоматический прыжок и удар на спаде. В воде и на лестнице крит невозможен.",
         "reach_on" => "Увеличивает выбор цели точно под прицелом. Стены перекрывают удар. Допустимую дальность определяет сервер.",
@@ -1130,8 +1654,17 @@ fn module_description(key: &str) -> &'static str {
         "cps" => "Количество нажатий каждой кнопки мыши за последнюю секунду.",
         "keystrokes" => "Показывает нажатия клавиш движения, прыжка и кнопок мыши.",
         "blockoverlay" => "Цвет, толщина контура и заливка выбранного блока.",
-        "particles" => "Частицы после удара и подтверждённого уменьшения здоровья цели.",
-        "killeffect" => "Эффект после подтверждённой смерти цели.",
+        "glassblock" => "Стеклянные грани, светящийся контур и блик у блока под прицелом — как в старых визуалах.",
+        "particles" => "Частицы и их количество после удара: крит, чары остроты, искры, пыль или градиент; цвет — основной, свой или радуга.",
+        "killeffect" => "Эффект на месте подтверждённой смерти цели: молния, взрыв, салют, облако или разлетающиеся предметы.",
+        "hitcolor" => "Заменяет красную вспышку урона кастомной: цвет, градиент или RGB-цикл с настройкой прозрачности.",
+        "killfx" => "Убирает ванильную анимацию смерти и рисует процедурный взрыв, дым, искры и кучу пепла.",
+        "tnttimer" => "Показывает обратный отсчёт до взрыва заряженной TNT.",
+        "crystaltimer" => "Показывает время жизни энд-кристалла над ним.",
+        "pearlprediction" => "Рисует дугу полёта жемчуга Края, когда она у вас в руке.",
+        "nametags" => "Имена, здоровье и дистанция до сущностей через стены.",
+        "chams" => "Подсвечивает силуэты сущностей цветом сквозь стены.",
+        "breadcrumbs" => "Оставляет линию из точек вашего пути.",
         "guiblur" => "Размытие фона меню и инвентаря.",
         "clearwater" => "Убирает подводный туман и наложение воды.",
         "clearlava" => "Убирает туман лавы. Поверхность лавы остаётся непрозрачной.",
@@ -1173,6 +1706,84 @@ fn wrapped_text(batch: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f3
 }
 
 // ---- Drawing helpers -----------------------------------------------------
+
+/// The menu is laid out on a 1280x720 virtual canvas and scaled down into
+/// whatever GUI pixel space the draw hook reports, keeping it compact.
+const MENU_SCALE: f32 = 1.0 / 3.0;
+
+struct View<'a> {
+    inner: &'a mut dyn DrawContext,
+    k: f32,
+}
+
+impl DrawContext for View<'_> {
+    fn size(&self) -> [f32; 2] {
+        let [w, h] = self.inner.size();
+        [w / self.k, h / self.k]
+    }
+    fn fill(&mut self, rect: [f32; 4], argb: u32) {
+        self.inner.fill(
+            [
+                rect[0] * self.k,
+                rect[1] * self.k,
+                rect[2] * self.k,
+                rect[3] * self.k,
+            ],
+            argb,
+        );
+    }
+    fn fill_gradient(&mut self, rect: [f32; 4], top: u32, bottom: u32) {
+        self.inner.fill_gradient(
+            [
+                rect[0] * self.k,
+                rect[1] * self.k,
+                rect[2] * self.k,
+                rect[3] * self.k,
+            ],
+            top,
+            bottom,
+        );
+    }
+    fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
+        self.inner
+            .quad(points.map(|p| [p[0] * self.k, p[1] * self.k]), argb);
+    }
+    fn text(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool) {
+        let ops = [
+            GuiDraw::Push(vec![PoseOp::Translate(at[0], at[1])]),
+            GuiDraw::Text {
+                text: Text::literal(text.to_owned()),
+                x: 0,
+                y: 0,
+                color: argb,
+                shadow,
+            },
+            GuiDraw::Pop,
+        ];
+        let _ = self.gui_paint(&ops);
+    }
+    fn text_width(&self, text: &str) -> f32 {
+        self.inner.text_width(text)
+    }
+    fn push_clip(&mut self, rect: [f32; 4]) -> Result<(), mod_api::GuiClipRefusal> {
+        self.inner.push_clip([
+            rect[0] * self.k,
+            rect[1] * self.k,
+            rect[2] * self.k,
+            rect[3] * self.k,
+        ])
+    }
+    fn pop_clip(&mut self) -> Result<(), mod_api::GuiClipRefusal> {
+        self.inner.pop_clip()
+    }
+    fn gui_paint(&mut self, draws: &[GuiDraw]) -> Result<(), mod_api::TextFormError> {
+        let mut ops = Vec::with_capacity(draws.len() + 2);
+        ops.push(GuiDraw::Push(vec![PoseOp::Scale(self.k, self.k)]));
+        ops.extend_from_slice(draws);
+        ops.push(GuiDraw::Pop);
+        self.inner.gui_paint(&ops)
+    }
+}
 
 fn scaled_text(batch: &mut dyn DrawContext, x: f32, y: f32, s: &str, argb: u32, k: f32) {
     let _ = batch.gui_paint(&[
@@ -1243,6 +1854,7 @@ fn fill_round(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, color: u
     batch.fill([x, y + r, w, h - 2.0 * r], color);
 }
 
+/// Enhanced rounded outline with glassmorphism glow
 fn round_outline(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, color: u32) {
     let [x, y, w, h] = rect;
     let r = radius.min(w * 0.5).min(h * 0.5);
@@ -1263,6 +1875,14 @@ fn round_outline(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, color
     batch.fill([x + r, y + h - 1.0, w - 2.0 * r, 1.0], color);
     batch.fill([x, y + r, 1.0, h - 2.0 * r], color);
     batch.fill([x + w - 1.0, y + r, 1.0, h - 2.0 * r], color);
+}
+
+/// Enhanced outline with glow
+fn round_outline_glow(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, color: u32, glow_color: u32) {
+    // Outer glow
+    round_outline(batch, [rect[0] - 1.0, rect[1] - 1.0, rect[2] + 2.0, rect[3] + 2.0], radius + 1.0, glow_color);
+    // Main outline
+    round_outline(batch, rect, radius, color);
 }
 
 fn point_in(rect: [f32; 4], p: [f32; 2]) -> bool {
@@ -1287,44 +1907,492 @@ fn tracked_w(batch: &dyn DrawContext, s: &str, spacing: f32) -> f32 {
     w - spacing
 }
 
-// ---- Glass widgets -------------------------------------------------------
+// ---- Custom winter title screen and the offline account manager ----------
 
+const NICK_ADJ: [&str; 16] = [
+    "Frost", "Snowy", "Ice", "Aurora", "Winter", "Polar", "Crystal", "Frozen",
+    "Glacier", "Tundra", "Blizzard", "Snow", "Starry", "Silent", "Lunar", "Nimble",
+];
+const NICK_NOUN: [&str; 16] = [
+    "Wolf", "Fox", "Bear", "Owl", "Lynx", "Eagle", "Falcon", "Tiger",
+    "Dragon", "Panda", "Kitsune", "Raven", "Cobra", "Otter", "Wren", "Moose",
+];
+
+fn with_alpha(color: u32, alpha: u32) -> u32 {
+    (alpha.min(255) << 24) | (color & 0x00ff_ffff)
+}
+
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |shift: u32| {
+        let av = ((a >> shift) & 0xff) as f32;
+        let bv = ((b >> shift) & 0xff) as f32;
+        ((av + (bv - av) * t).round() as u32) & 0xff
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+fn xorshift64(mut x: u64) -> u64 {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x
+}
+
+fn time_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15)
+}
+
+fn hash32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+fn random_account() -> (String, u32) {
+    let mut s = xorshift64(time_seed() ^ 0xa5a5_5a5a_f0f0_0f0f);
+    let adj = NICK_ADJ[(s % NICK_ADJ.len() as u64) as usize];
+    s = xorshift64(s);
+    let noun = NICK_NOUN[(s % NICK_NOUN.len() as u64) as usize];
+    s = xorshift64(s ^ 0x1234_5678_9abc_def0);
+    let mut name = format!("{adj}{noun}");
+    if name.len() <= 13 {
+        let digits = (s % 90) as u32 + 10;
+        name.push_str(&digits.to_string());
+    }
+    name.truncate(16);
+    s = xorshift64(s ^ 0xdead_beef_cafe_babe);
+    (name, (s as u32) | 1)
+}
+
+fn skin_from_name(name: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h.max(1)
+}
+
+/// Deterministic 8x8 pixel face generated from the account's skin seed.
+fn skin_pixels(seed: u32) -> [[u32; 8]; 8] {
+    const SKINS: [u32; 5] = [0xfff2cda6, 0xffe4b183, 0xffc88d61, 0xffa06d47, 0xff775135];
+    const HAIRS: [u32; 6] = [0xff2b1d14, 0xff5a3a22, 0xffb07a3a, 0xffe6c56a, 0xff8a2f2f, 0xff3a4a6b];
+    const EYES: [u32; 5] = [0xff3b6fd9, 0xff3f9a6b, 0xff7a4a2a, 0xff35b9cf, 0xff8a4fd0];
+    const SHIRTS: [u32; 5] = [0xff51607a, 0xff9b3b4a, 0xff2f7a63, 0xff7a5aa8, 0xff3a6e9a];
+    let mut h = hash32(seed ^ 0x51f1_5eed);
+    let mut next = || {
+        h = hash32(h.wrapping_add(0x9e37_79b9));
+        h
+    };
+    let skin = SKINS[(next() as usize) % SKINS.len()];
+    let hair = HAIRS[(next() as usize) % HAIRS.len()];
+    let eye = EYES[(next() as usize) % EYES.len()];
+    let shirt = SHIRTS[(next() as usize) % SHIRTS.len()];
+    let style = next();
+    let shade = mix_rgb(skin, 0x000000, 0.28) | 0xff00_0000;
+    let light = mix_rgb(skin, 0xffffff, 0.32) | 0xff00_0000;
+    let rosy = mix_rgb(skin, 0xc4565e, 0.22) | 0xff00_0000;
+    let mouth = mix_rgb(skin, 0x5a2a2a, 0.55) | 0xff00_0000;
+    let mut px = [[skin; 8]; 8];
+    for x in 0..8 {
+        px[0][x] = hair;
+        px[1][x] = hair;
+    }
+    match style & 3 {
+        0 => { for x in 2..6 { px[2][x] = hair; } }
+        1 => { px[2][2] = hair; px[2][3] = hair; px[2][5] = hair; px[2][6] = hair; }
+        2 => { for x in 1..4 { px[2][x] = hair; } px[2][5] = hair; }
+        _ => {}
+    }
+    match (style >> 2) & 3 {
+        0 => {}
+        1 => { px[2][0] = hair; px[2][7] = hair; }
+        2 => { px[2][0] = hair; px[2][7] = hair; px[3][0] = hair; px[3][7] = hair; }
+        _ => { px[2][0] = hair; px[2][7] = hair; px[3][0] = hair; px[3][7] = hair; px[4][0] = hair; px[4][7] = hair; }
+    }
+    px[2][3] = light;
+    px[2][4] = light;
+    px[4][1] = 0xfff4f6fb;
+    px[4][2] = eye;
+    px[4][5] = eye;
+    px[4][6] = 0xfff4f6fb;
+    if (style >> 4) & 1 != 0 {
+        let brow = mix_rgb(hair, skin, 0.15) | 0xff00_0000;
+        px[3][1] = brow;
+        px[3][2] = brow;
+        px[3][5] = brow;
+        px[3][6] = brow;
+    }
+    px[5][1] = rosy;
+    px[5][6] = rosy;
+    px[5][3] = shade;
+    px[5][4] = shade;
+    px[6][3] = mouth;
+    px[6][4] = mouth;
+    if (style >> 5) & 3 == 3 {
+        for x in 0..8 { px[6][x] = if x == 3 || x == 4 { mouth } else { hair }; }
+        px[5][0] = hair;
+        px[5][7] = hair;
+    }
+    for x in 0..8 {
+        px[7][x] = shirt;
+    }
+    let shirt_hi = mix_rgb(shirt, 0xffffff, 0.32) | 0xff00_0000;
+    px[7][2] = shirt_hi;
+    px[7][3] = shirt_hi;
+    px[7][4] = shirt_hi;
+    px[7][5] = shirt_hi;
+    px
+}
+
+fn parse_account(text: &str) -> Option<(String, u32)> {
+    fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+        let at = text.find(key)?;
+        let rest = &text[at + key.len()..];
+        let colon = rest.find(':')?;
+        let val = rest[colon + 1..].trim_start();
+        if let Some(stripped) = val.strip_prefix('"') {
+            let end = stripped.find('"')?;
+            Some(&stripped[..end])
+        } else {
+            let end = val
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .unwrap_or(val.len());
+            Some(&val[..end])
+        }
+    }
+    let name = field(text, "\"name\"")?.to_owned();
+    let skin = field(text, "\"skin\"")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((name, skin))
+}
+
+fn account_json(name: &str, skin: u32) -> String {
+    format!("{{\n  \"name\": \"{name}\",\n  \"skin\": {skin}\n}}\n")
+}
+
+fn chip_width(nick: &str) -> f32 {
+    31.0 + nick.chars().count().min(16) as f32 * 6.0
+}
+
+struct TitleZones {
+    single: [f32; 4],
+    multi: [f32; 4],
+    realms: [f32; 4],
+    icons: [[f32; 4]; 4],
+    options: [f32; 4],
+    quit: [f32; 4],
+    accounts: [f32; 4],
+    chip: [f32; 4],
+}
+
+fn title_zones(w: f32, h: f32, chip_w: f32) -> TitleZones {
+    let cx = (w * 0.5).floor();
+    let y = (h * 0.25).floor() + 48.0;
+    let icons = std::array::from_fn(|i| [cx - 46.0 + i as f32 * 24.0, y + 72.0, 20.0, 20.0]);
+    TitleZones {
+        single: [cx - 100.0, y, 200.0, 20.0],
+        multi: [cx - 100.0, y + 24.0, 200.0, 20.0],
+        realms: [cx - 100.0, y + 48.0, 200.0, 20.0],
+        icons,
+        options: [cx - 100.0, y + 96.0, 98.0, 20.0],
+        quit: [cx + 2.0, y + 96.0, 98.0, 20.0],
+        accounts: [10.0, 8.0, 150.0, 18.0],
+        chip: [w - 10.0 - chip_w, 8.0, chip_w, 18.0],
+    }
+}
+
+struct AcctLayout {
+    panel: [f32; 4],
+    close: [f32; 4],
+    preview: [f32; 4],
+    skin: [f32; 4],
+    skin_btn: [f32; 4],
+    input: [f32; 4],
+    random_btn: [f32; 4],
+    save_btn: [f32; 4],
+    cancel_btn: [f32; 4],
+}
+
+fn acct_layout(w: f32, h: f32) -> AcctLayout {
+    let pw = 252.0f32.min(w - 12.0);
+    let ph = 170.0f32.min(h - 8.0);
+    let px = ((w - pw) * 0.5).floor();
+    let py = ((h - ph) * 0.5).floor();
+    let lx = px + 14.0;
+    let rx = px + 96.0;
+    let rw = pw - 96.0 - 14.0;
+    AcctLayout {
+        panel: [px, py, pw, ph],
+        close: [px + pw - 22.0, py + 8.0, 14.0, 14.0],
+        preview: [lx, py + 36.0, 68.0, 52.0],
+        skin: [lx + 14.0, py + 42.0, 40.0, 40.0],
+        skin_btn: [lx, py + 92.0, 68.0, 18.0],
+        input: [rx, py + 46.0, rw, 20.0],
+        random_btn: [rx, py + 86.0, rw, 18.0],
+        save_btn: [rx, py + 108.0, rw - 56.0, 20.0],
+        cancel_btn: [rx + rw - 50.0, py + 108.0, 50.0, 20.0],
+    }
+}
+
+fn title_button(
+    batch: &mut dyn DrawContext,
+    rect: [f32; 4],
+    label: &str,
+    hover: bool,
+    accent: u32,
+    style: u8,
+) {
+    let [x, y, w, h] = rect;
+    let r = (h * 0.24).min(7.0);
+    fill_round(batch, [x, y + 1.5, w, h], r, 0x4004_0a14);
+    let base = match style {
+        1 => (mix_rgb(0xff1b3040, accent, if hover { 0.34 } else { 0.20 }) | 0xff00_0000),
+        2 => (mix_rgb(0xff16233a, accent, if hover { 0.30 } else { 0.14 }) | 0xff00_0000),
+        _ => if hover { 0xf2243a52 } else { 0xdd172639 },
+    };
+    fill_round(batch, rect, r, base);
+    fill_round(batch, [x + 3.0, y + 1.0, w - 6.0, 1.0], 0.5, if hover { 0x3cffffff } else { 0x24ffffff });
+    let border = match style {
+        0 => if hover { with_alpha(accent, 0xc0) } else { 0x3affffff },
+        1 => with_alpha(accent, if hover { 0xf0 } else { 0xb0 }),
+        _ => with_alpha(accent, if hover { 0xe6 } else { 0x96 }),
+    };
+    round_outline(batch, rect, r, border);
+    if hover {
+        round_outline(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], r + 1.0, with_alpha(accent, 0x48));
+    }
+    let color = if style == 1 { 0xfff8fff2 } else { 0xfff2f7ff };
+    let tw = batch.text_width(label);
+    let tx = (x + (w - tw) * 0.5).round();
+    let ty = (y + (h - 9.0) * 0.5).round();
+    batch.text(label, [tx + 1.0, ty + 1.0], 0x9904_0a14, false);
+    batch.text(label, [tx, ty], color, false);
+}
+
+fn accent_button(
+    batch: &mut dyn DrawContext,
+    rect: [f32; 4],
+    label: &str,
+    hover: bool,
+    accent: u32,
+) {
+    let [x, y, w, h] = rect;
+    let r = (h * 0.24).min(7.0);
+    fill_round(batch, [x, y + 1.5, w, h], r, 0x4004_0a14);
+    fill_round(batch, rect, r, mix_rgb(accent, 0xffffff, if hover { 0.20 } else { 0.04 }) | 0xff00_0000);
+    fill_round(batch, [x + 3.0, y + 1.0, w - 6.0, 1.0], 0.5, 0x66ffffff);
+    if hover {
+        round_outline(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], r + 1.0, with_alpha(accent, 0x66));
+    }
+    let tw = batch.text_width(label);
+    let tx = (x + (w - tw) * 0.5).round();
+    let ty = (y + (h - 9.0) * 0.5).round();
+    batch.text(label, [tx, ty], 0xff101a12, false);
+}
+
+fn title_tooltip(batch: &mut dyn DrawContext, anchor: [f32; 4], text: &str, w: f32) {
+    let tw = batch.text_width(text);
+    let bw = tw + 12.0;
+    let bx = (anchor[0] + anchor[2] * 0.5 - bw * 0.5).clamp(4.0, (w - bw - 4.0).max(4.0));
+    let by = (anchor[1] + anchor[3] + 4.0).min(anchor[1] + 24.0);
+    fill_round(batch, [bx, by, bw, 14.0], 4.0, 0xe60b1320);
+    round_outline(batch, [bx, by, bw, 14.0], 4.0, 0x40ffffff);
+    batch.text(text, [bx + 6.0, by + 2.5], 0xffeef5ff, false);
+}
+
+fn draw_pine(batch: &mut dyn DrawContext, x: f32, base_y: f32, height: f32) {
+    let trunk_w = (height * 0.075).max(2.0);
+    batch.fill([x - trunk_w * 0.5, base_y - height * 0.10, trunk_w, height * 0.13], 0xff3b2a22);
+    let tier_w = height * 0.62;
+    for k in 0..3 {
+        let y_bottom = base_y - height * (0.07 + k as f32 * 0.24);
+        let tier_h = height * 0.42;
+        let half = tier_w * (0.5 - k as f32 * 0.11);
+        batch.quad(
+            [[x - half, y_bottom], [x - 0.6, y_bottom - tier_h], [x + 0.6, y_bottom - tier_h], [x + half, y_bottom]],
+            0xff0f2d38,
+        );
+        let sy = y_bottom - tier_h * 0.42;
+        let shalf = half * 0.42;
+        batch.quad(
+            [[x - shalf, sy], [x - 0.4, y_bottom - tier_h], [x + 0.4, y_bottom - tier_h], [x + shalf, sy]],
+            0xccdcebf8,
+        );
+    }
+}
+
+fn draw_snow(batch: &mut dyn DrawContext, w: f32, h: f32, t: f32) {
+    for i in 0..68u32 {
+        let a = hash32(i.wrapping_mul(0x9e37_79b1) ^ 0x2545_f491);
+        let b = hash32(i.wrapping_mul(0x85eb_ca6b) ^ 0xc2b2_ae35);
+        let c = hash32(i.wrapping_mul(0x27d4_eb2f) ^ 0x1656_67b1);
+        let speed = 0.07 + (a % 100) as f32 / 100.0 * 0.10;
+        let phase = (b % 1000) as f32 / 1000.0;
+        let y = ((phase + t * speed) % 1.04) * (h + 8.0) - 4.0;
+        let drift = (t * (0.7 + (c % 7) as f32 * 0.13) + phase * 21.0).sin()
+            * (5.0 + (c % 11) as f32 * 0.9);
+        let x = ((a % 1000) as f32 / 1000.0 * w + drift + w) % w;
+        let size = if i % 5 == 0 {
+            2.0
+        } else if i % 2 == 0 {
+            1.5
+        } else {
+            1.0
+        };
+        let alpha = 120 + (c % 90) as u32;
+        batch.fill([x, y, size, size], with_alpha(0xffff_ffff, alpha));
+    }
+}
+
+// ---- Enhanced Glass widgets -------------------------------------------------------
+
+/// Modern glassmorphism panel with multi-layer depth effect
+fn glass_panel_enhanced(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, accent: u32) {
+    let [x, y, w, h] = rect;
+    
+    // Deep shadow layers for depth
+    for (i, (spread, alpha)) in [(12.0, 0x08), (8.0, 0x12), (4.0, 0x1a)].iter().enumerate() {
+        let offset = i as f32 * 2.0 + 1.0;
+        fill_round(
+            batch,
+            [x - spread, y - spread + offset, w + spread * 2.0, h + spread * 2.0],
+            radius + spread,
+            (alpha << 24),
+        );
+    }
+    
+    // Main frosted glass base
+    fill_round(batch, rect, radius, GLASS_BG);
+    
+    // Mid-tone frost layer
+    fill_round(batch, [x + 1.0, y + 1.0, w - 2.0, h * 0.4], radius, 0x08ffffff);
+    
+    // Gradient overlay from top (lighter) to bottom (darker)
+    batch.fill_gradient(
+        [x + 2.0, y + 2.0, w - 4.0, h - 4.0],
+        0x12ffffff,
+        0x06000000,
+    );
+    
+    // Inner glow border
+    round_outline(batch, rect, radius, accent_glow(accent, 0x40));
+    
+    // Bright top edge highlight
+    fill_round(
+        batch,
+        [x + 2.0, y + 1.5, w - 4.0, 1.5],
+        radius * 0.5,
+        0x1effffff,
+    );
+}
+
+/// Enhanced glassmorphism effect with blur simulation
 fn glass(batch: &mut dyn DrawContext, rect: [f32; 4], radius: f32, fill: u32, border: u32) {
     let [x, y, w, h] = rect;
-    fill_round(batch, [x, y + 5.0, w, h], radius, 0x30000000);
-    fill_round(batch, [x + 2.0, y + 9.0, w - 4.0, h], radius, 0x22000000);
+    
+    // Multiple shadow layers for depth
+    fill_round(batch, [x - 8.0, y - 8.0 + 2.0, w + 16.0, h + 16.0], radius + 8.0, 0x08000000);
+    fill_round(batch, [x - 4.0, y - 4.0 + 1.0, w + 8.0, h + 8.0], radius + 4.0, 0x12000000);
+    
+    // Frosted glass effect
+    fill_round(batch, [x + 1.0, y + 4.0, w - 2.0, h - 1.0], radius, 0x1a000000);
+    fill_round(batch, [x + 2.0, y + 7.0, w - 4.0, h - 2.0], radius, 0x0f000000);
+    
+    // Main fill
     fill_round(batch, rect, radius, fill);
-    batch.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], 0x12ffffff);
+    
+    // Gradient top-to-bottom for depth
+    batch.fill_gradient([x + 1.0, y + 1.0, w - 2.0, h * 0.35], 0x10ffffff, 0x00ffffff);
+    
+    // Bright highlight line
+    batch.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], 0x18ffffff);
+    
+    // Border glow
     round_outline(batch, rect, radius, border);
+}
+
+/// Glossy button effect with hover animation support
+fn glass_button(batch: &mut dyn DrawContext, rect: [f32; 4], is_hover: bool, is_active: bool, accent: u32) {
+    let [x, y, w, h] = rect;
+    let fill = match (is_active, is_hover) {
+        (true, _) => GLASS_ACTIVE,
+        (false, true) => GLASS_HOVER,
+        (false, false) => GLASS_MID,
+    };
+    
+    glass(batch, rect, RADIUS, fill, accent_glow(accent, if is_active { 0x80 } else { 0x40 }));
+    
+    // Add glow effect for active state
+    if is_active {
+        round_outline(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], RADIUS + 1.0, accent_glow(accent, 0x20));
+    }
 }
 
 fn slider(batch: &mut dyn DrawContext, track: [f32; 4], f: f32, accent: u32, hover: bool) {
     let f = f.clamp(0.0, 1.0);
-    fill_round(batch, track, 1.0, 0x2affffff);
+    let [x, y, w, h] = track;
+    
+    // Track background with glassmorphism
+    fill_round(batch, track, 1.5, 0x1effffff);
+    batch.fill_gradient([x, y, w * f, h], accent_glow(accent, 0x40), accent_glow(accent, 0x20));
+    
+    // Filled portion
     if f > 0.0 {
-        fill_round(batch, [track[0], track[1], track[2] * f, track[3]], 1.0, accent);
+        fill_round(batch, [x, y, w * f, h], 1.5, accent_glow(accent, 0xb0));
     }
-    let d = if hover { 8.0 } else { 6.0 };
-    let kx = track[0] + track[2] * f;
+    
+    // Knob with dynamic size on hover
+    let d = if hover { 10.0 } else { 7.0 };
+    let kx = x + w * f;
+    
+    // Knob shadow
+    fill_round(batch, [kx - d * 0.5 - 1.0, y - 0.5, d + 2.0, d + 1.5], d * 0.5, 0x18000000);
+    
+    // Main knob
     fill_round(
         batch,
-        [kx - d * 0.5, track[1] + 1.0 - d * 0.5, d, d],
+        [kx - d * 0.5, y + h * 0.5 - d * 0.5, d, d],
         d * 0.5,
         0xfff2f5fa,
     );
+    
+    // Knob highlight
+    fill_round(
+        batch,
+        [kx - d * 0.5 + 1.0, y + h * 0.5 - d * 0.5 + 1.0, d - 2.0, d * 0.4],
+        d * 0.5,
+        0x20ffffff,
+    );
+    
+    // Glow around knob
     round_outline(
         batch,
-        [kx - d * 0.5, track[1] + 1.0 - d * 0.5, d, d],
-        d * 0.5,
-        accent,
+        [kx - d * 0.5 - 1.0, y + h * 0.5 - d * 0.5 - 1.0, d + 2.0, d + 2.0],
+        d * 0.5 + 1.0,
+        accent_glow(accent, if hover { 0x60 } else { 0x40 }),
     );
 }
 
 fn bar(batch: &mut dyn DrawContext, rect: [f32; 4], frac: f32, colour: u32) {
-    fill_round(batch, rect, 1.0, 0x3a000000);
-    let w = (rect[2] * frac.clamp(0.0, 1.0)).max(0.0);
-    if w > 0.0 {
-        fill_round(batch, [rect[0], rect[1], w, rect[3]], 1.0, colour);
+    let [x, y, w, h] = rect;
+    
+    // Track background
+    fill_round(batch, rect, 1.5, 0x2a000000);
+    batch.fill_gradient([x, y, w, h], 0x12000000, 0x08000000);
+    
+    // Filled bar with gradient
+    let bar_w = (w * frac.clamp(0.0, 1.0)).max(0.0);
+    if bar_w > 0.0 {
+        fill_round(batch, [x, y, bar_w, h], 1.5, colour);
+        batch.fill_gradient([x, y, bar_w, h], accent_glow(colour, 0x60), colour);
     }
 }
 
@@ -1375,23 +2443,48 @@ fn draw_crosshair(draw: &mut dyn DrawContext, at: [f32; 2], host: &dyn ClientHos
         }
     }
     if outline {
-        for &[x, y, w, h] in &rectangles { draw.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], alpha.min(200) << 24); }
+        for &[x, y, w, h] in &rectangles { 
+            draw.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], alpha.min(200) << 24);
+        }
     }
     for rect in rectangles { draw.fill(rect, color); }
 }
 
-/// A small key cap for the keystrokes HUD.
+/// A small key cap for the keystrokes HUD with enhanced glassmorphism
 fn key_cap(batch: &mut dyn DrawContext, rect: [f32; 4], label: &str, down: bool, accent: u32) {
-    let fill = if down { accent } else { 0x66000000 };
-    let text = if down { 0xff0b0d12 } else { TXT };
-    fill_round(batch, rect, 2.0, fill);
-    let tw = batch.text_width(label);
-    batch.text(
-        label,
-        [rect[0] + rect[2] * 0.5 - tw * 0.5, rect[1] + 3.0],
-        text,
-        true,
-    );
+    let [x, y, w, h] = rect;
+    
+    if down {
+        // Active state with glow
+        fill_round(batch, rect, 3.0, accent_glow(accent, 0xd0));
+        batch.fill_gradient([x + 1.0, y + 1.0, w - 2.0, h * 0.4], 0x1effffff, 0x00ffffff);
+        
+        // Glow aura
+        round_outline(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 4.0, accent_glow(accent, 0x40));
+        
+        let text_color = 0xff0b0d12;
+        let tw = batch.text_width(label);
+        batch.text(
+            label,
+            [x + w * 0.5 - tw * 0.5, y + 3.0],
+            text_color,
+            true,
+        );
+    } else {
+        // Inactive state - frosted glass
+        fill_round(batch, rect, 3.0, GLASS_MID);
+        batch.fill_gradient([x + 1.0, y + 1.0, w - 2.0, h * 0.3], 0x08ffffff, 0x00ffffff);
+        round_outline(batch, rect, 3.0, BORDER_MID);
+        
+        let text_color = TXT_SECONDARY;
+        let tw = batch.text_width(label);
+        batch.text(
+            label,
+            [x + w * 0.5 - tw * 0.5, y + 3.0],
+            text_color,
+            true,
+        );
+    }
 }
 
 // ---- Criticals / combat helpers -----------------------------------------
@@ -1746,43 +2839,44 @@ impl Mod {
             return;
         }
         let Some(player) = host.local_player() else { return };
-        let entity = player.entity();
-        // `player_inventory_slots` is server-side only. Read the hotbar through
-        // the client's own inventory instead: choosing a slot is immediate and
-        // the game sends just the one final carried-item packet next tick.
-        let Some(selected) = player.selected_slot(host) else { return };
-        let mut best_slot = selected as u8;
-        let mut best_rank = 0;
-        let mut current_rank = 0;
-        for slot in 0..9u8 {
-            if host.select_hotbar_slot(slot).is_err() {
-                continue;
-            }
-            let Some(stack) = host.living(entity).and_then(|living| living.hand_item(host, Hand::Main)) else {
-                continue;
-            };
-            if stack.count() == 0 {
-                continue;
-            }
-            let name = host.hover_name(&stack).to_lowercase();
-            let rank = if tool_held_kind(&name) == wanted {
-                10 + tool_material_rank(&name)
-            } else {
-                0
-            };
-            if slot as usize == selected {
-                current_rank = rank;
-            }
-            if rank > best_rank {
-                best_rank = rank;
-                best_slot = slot;
+        let Some(backend) = mod_api::backend_of(host) else { return };
+        let inventory = backend.player_inventory(player).unwrap_or_default();
+        let selected = player.selected_slot(host).unwrap_or(0) as usize;
+
+        // Check if currently held tool matches wanted kind
+        if let Some(current_stack) = inventory.get(selected) {
+            if current_stack.count() > 0 {
+                let current_name = host.hover_name(current_stack).to_lowercase();
+                if tool_held_kind(&current_name) == wanted {
+                    // Already holding the correct tool for this block (e.g. axe for wood), do nothing
+                    return;
+                }
             }
         }
-        if best_slot as usize != selected {
-            let _ = host.select_hotbar_slot(best_slot);
+
+        // Find best tool in hotbar (slots 0..9)
+        let mut best_slot: Option<u8> = None;
+        let mut best_rank = -1;
+
+        for slot in 0..9 {
+            if let Some(stack) = inventory.get(slot) {
+                if stack.count() == 0 { continue; }
+                let name = host.hover_name(stack).to_lowercase();
+                let kind = tool_held_kind(&name);
+                if kind == wanted {
+                    let rank = tool_material_rank(&name);
+                    if rank > best_rank {
+                        best_rank = rank;
+                        best_slot = Some(slot as u8);
+                    }
+                }
+            }
         }
-        if best_rank <= current_rank {
-            return;
+
+        if let Some(slot) = best_slot {
+            if slot as usize != selected {
+                let _ = host.select_hotbar_slot(slot);
+            }
         }
     }
 
@@ -2117,10 +3211,172 @@ impl Mod {
         let _ = draw.quads(&quads);
     }
 
+    fn toggle_expanded(&self, key: &'static str) {
+        let mut expanded = self.expanded.lock().unwrap_or_else(|p| p.into_inner());
+        *expanded = if *expanded == Some(key) { None } else { Some(key) };
+        drop(expanded);
+        self.drag.store(-1, Relaxed);
+    }
+
+    fn toast(&self, text: &str) {
+        *self.toast.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((text.to_owned(), Instant::now()));
+    }
+
+    fn hide_all(&self, host: &dyn ClientHost) {
+        for key in CFG_TOGGLES {
+            set_on(host, key, false);
+        }
+        self.killaura
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pause(aura::Status::Paused);
+        self.fr_phase.store(0, Relaxed);
+        self.mace_phase.store(0, Relaxed);
+        self.config_msg("Все функции выключены");
+        self.toast("Все функции скрыты");
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    /// Draw one inline control inside an expanded module card.
+    fn inline_ctl(
+        &self,
+        host: &dyn ClientHost,
+        batch: &mut dyn DrawContext,
+        ctl: &Ctl,
+        x: f32,
+        y: f32,
+        w: f32,
+        mouse: [f32; 2],
+        accent: u32,
+    ) {
+        match ctl {
+            Ctl::Toggle(k, label) => {
+                menu::text_fit(batch, label, [x + 4.0, y + 6.0], w - 40.0, TXT2);
+                self.ui_switch(
+                    batch,
+                    [x + w - 28.0, y + 5.0, 22.0, 10.0],
+                    k,
+                    on(host, k),
+                    accent,
+                );
+            }
+            Ctl::Slider(k, label, min, max, step) => {
+                let value = f64_of(host, k, *min);
+                let f = (((value - min) / (max - min)) as f32).clamp(0.0, 1.0);
+                menu::text_fit(batch, label, [x + 4.0, y + 2.0], w - 50.0, TXT2);
+                let vt = fmt_step(value, *step);
+                let vw = batch.text_width(&vt);
+                batch.text(&vt, [x + w - 4.0 - vw, y + 2.0], accent, false);
+                let track = [x + 4.0, y + 17.0, w - 8.0, 2.5];
+                let hover = point_in(
+                    [track[0] - 3.0, track[1] - 6.0, track[2] + 6.0, 14.0],
+                    mouse,
+                );
+                slider(batch, track, f, accent, hover);
+            }
+            Ctl::Choice(k, label, options) => {
+                menu::text_fit(batch, label, [x + 4.0, y + 1.0], w - 8.0, TXT3);
+                let r = [x + 4.0, y + 11.0, w - 8.0, 14.0];
+                fill_round(batch, r, 4.0, accent_glow(accent, 0x18));
+                batch.text("<", [r[0] + 3.0, r[1] + 3.0], TXT2, false);
+                batch.text(">", [r[0] + r[2] - 8.0, r[1] + 3.0], TXT2, false);
+                let cur = host.setting_choice(k).unwrap_or(0) as usize;
+                let option = options[cur.min(options.len().saturating_sub(1))];
+                let tw = batch.text_width(option).min(r[2] - 20.0);
+                menu::text_fit(
+                    batch,
+                    option,
+                    [r[0] + (r[2] - tw) * 0.5, r[1] + 3.0],
+                    r[2] - 20.0,
+                    accent,
+                );
+            }
+            Ctl::Button(label) => {
+                let r = [x + 4.0, y + 2.0, w - 8.0, 18.0];
+                let hover = point_in(r, mouse);
+                fill_round(
+                    batch,
+                    r,
+                    4.0,
+                    if hover {
+                        accent_glow(accent, 0x38)
+                    } else {
+                        accent_glow(accent, 0x22)
+                    },
+                );
+                round_outline(batch, r, 4.0, accent_glow(accent, 0x88));
+                let tw = batch.text_width(label);
+                menu::text_fit(
+                    batch,
+                    label,
+                    [r[0] + ((r[2] - tw) * 0.5).max(3.0), y + 7.0],
+                    r[2] - 6.0,
+                    accent,
+                );
+            }
+            Ctl::Info(label, detail) => {
+                menu::text_fit(batch, label, [x + 4.0, y + 1.0], w - 8.0, TXT);
+                menu::text_fit(batch, detail, [x + 4.0, y + 11.0], w - 8.0, TXT3);
+            }
+        }
+    }
+
+    /// Apply a click on an inline control of the expanded module.
+    fn hit_inline(
+        &self,
+        host: &dyn ClientHost,
+        key: &'static str,
+        ctl: &Ctl,
+        ci: usize,
+        mouse: [f32; 2],
+        row: [f32; 4],
+        cy: f32,
+    ) {
+        match ctl {
+            Ctl::Toggle(k, _) => {
+                set_on(host, k, !on(host, k));
+                play_ui(host, "minecraft:ui.button.click");
+            }
+            Ctl::Slider(k, _, min, max, step) => {
+                let track = [row[0] + 8.0, cy + 17.0, row[2] - 16.0, 2.5];
+                let f = ((mouse[0] - track[0]) / track[2]).clamp(0.0, 1.0) as f64;
+                let value = min + (max - min) * f;
+                set_num(
+                    host,
+                    k,
+                    visuals::quantize(value, *min, *max, *step),
+                    *step,
+                );
+                self.drag.store(ci as i32, Relaxed);
+            }
+            Ctl::Choice(k, _, options) => {
+                let direction = if mouse[0] < row[0] + row[2] * 0.5 {
+                    -1
+                } else {
+                    1
+                };
+                let current = host.setting_choice(k).unwrap_or(0) as i32;
+                let next = (current + direction).rem_euclid(options.len().max(1) as i32);
+                host.set_setting(ID, k, &next.to_string());
+            }
+            Ctl::Button(label) => {
+                if *label == "ЗАГРУЗИТЬ ПРОФИЛЬ" {
+                    self.toggle_module(host, key);
+                } else {
+                    self.run_config_action(host, key);
+                }
+            }
+            Ctl::Info(..) => {}
+        }
+    }
+
     fn set_menu(&self, open: bool) {
         self.menu.store(open, Relaxed);
         if !open {
             self.drag.store(-1, Relaxed);
+            self.search_focus.store(false, Relaxed);
+            self.settings_open.store(false, Relaxed);
         }
     }
 
@@ -2391,8 +3647,28 @@ impl Mod {
                 if labels.len() >= 32 { labels.remove(0); }
                 labels.push(DamageLabel { at: [watch.at[0], watch.at[1] + 1.1, watch.at[2]],
                     since: self.tick_now(), hearts: (watch.health - health) / 2.0, critical: watch.critical });
+                drop(labels);
                 self.hit_flash.store(5, Relaxed);
-                if on(host, "particles") { self.custom_particles(host, watch.at); }
+                let now = self.tick_now();
+                if on(host, "hitcolor") {
+                    let bounds = watch.entity.bounding_box(host).unwrap_or_else(|| {
+                        [
+                            [watch.at[0] - 0.35, watch.at[1] - 0.9, watch.at[2] - 0.35],
+                            [watch.at[0] + 0.35, watch.at[1] + 0.9, watch.at[2] + 0.35],
+                        ]
+                    });
+                    self.add_hit_fx(host, watch.entity.id(), bounds[0], bounds[1], now);
+                }
+                if on(host, "particles") {
+                    if on(host, "particle_crit") {
+                        self.custom_particles(host, watch.at, false);
+                    }
+                    if on(host, "particle_sharpness")
+                        && main_hand(host).is_some_and(|stack| weapon_has_sharpness(host, &stack))
+                    {
+                        self.custom_particles(host, watch.at, true);
+                    }
+                }
                 watch.pending = false;
             }
             watch.health = health;
@@ -2405,21 +3681,335 @@ impl Mod {
         *self.hit_watch.lock().unwrap_or_else(|p| p.into_inner()) = watches;
     }
 
-    fn custom_particles(&self, host: &mut dyn ClientHost, at: [f64; 3]) {
-        let style = host.setting_choice("particle_style").unwrap_or(0);
-        let provider = match style { 1 => PK_ENCHANT.get(), 2 => PK_DUST.get(), _ => PK_CRIT.get() };
-        let Some(key) = provider else { return };
-        let count = (6.0 * f64_of(host, "particle_mult", 2.0).clamp(1.0, 5.0)) as u32;
-        let count = if on(host, "fpsboost") { count.min(12) } else { count };
-        let color = acc(host);
-        let options = if style == 2 {
-            let rgb = [((color >> 16) & 255) as f32 / 255.0, ((color >> 8) & 255) as f32 / 255.0, (color & 255) as f32 / 255.0];
-            ParticleOptions::dust(*key, rgb, f64_of(host, "particle_scale", 0.8).clamp(0.2, 2.0) as f32)
-        } else { ParticleOptions::simple(*key) };
+    /// Queue a Hit Color flash for an entity and burst its coloured dust.
+    fn add_hit_fx(
+        &self,
+        host: &mut dyn ClientHost,
+        entity: u32,
+        min: [f64; 3],
+        max: [f64; 3],
+        now: u32,
+    ) {
+        {
+            let mut fx = self.hit_fx.lock().unwrap_or_else(|p| p.into_inner());
+            if fx
+                .iter()
+                .any(|f| f.entity == entity && now.wrapping_sub(f.started) < 3)
+            {
+                return;
+            }
+            if fx.len() >= 32 {
+                fx.remove(0);
+            }
+            let seed = entity
+                .wrapping_mul(2_654_435_761)
+                .wrapping_add(now.wrapping_mul(40_503));
+            fx.push(HitFx { entity, started: now, seed, min, max });
+        }
+        let (bottom, top, _) = hitcolor_palette(host, now, entity);
+        let Some(key) = PK_DUST.get() else { return };
+        let aabb = Aabb::from_corners(min, max);
+        let center = aabb.center();
+        let height = (max[1] - min[1]).max(0.2);
+        let count = if on(host, "fpsboost") { 6 } else { 10 };
         for i in 0..count {
-            let angle = i as f64 / count as f64 * std::f64::consts::TAU + self.tick_now() as f64 * 0.17;
-            let position = [at[0] + angle.cos() * 0.3, at[1] + (i % 4) as f64 * 0.12, at[2] + angle.sin() * 0.3];
-            let _ = host.add_particle(&options, position, [angle.cos() * 0.2, 0.15, angle.sin() * 0.2]);
+            let angle = i as f64 / count as f64 * std::f64::consts::TAU + now as f64 * 0.13;
+            let f = 0.18 + (i % 4) as f64 * 0.22;
+            let pos = [
+                center[0] + angle.cos() * 0.32,
+                min[1] + height * f,
+                center[2] + angle.sin() * 0.32,
+            ];
+            let rgb = if i % 2 == 0 { bottom } else { top };
+            let _ = host.add_particle(
+                &ParticleOptions::dust(*key, rgb, 0.85),
+                pos,
+                [angle.cos() * 0.35, 0.12, angle.sin() * 0.35],
+            );
+        }
+    }
+
+    /// Advance the render-hook driven effects: hits seen in `render_living_pre`,
+    /// dying bodies hidden by Kill FX, timers and breadcrumbs.
+    fn tick_visual_fx(&self, host: &mut dyn ClientHost, now: u32) {
+        let pending = std::mem::take(
+            &mut *self.pending_hits.lock().unwrap_or_else(|p| p.into_inner()),
+        );
+        if on(host, "hitcolor") {
+            for (id, since) in pending {
+                if now.wrapping_sub(since) > 3 {
+                    continue;
+                }
+                if let Some(bounds) = host.entity(id).and_then(|e| e.bounding_box(host)) {
+                    self.add_hit_fx(host, id, bounds[0], bounds[1], now);
+                }
+            }
+        }
+        self.hit_fx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|f| now.wrapping_sub(f.started) < HIT_FX_TICKS);
+        self.kill_events
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|e| {
+                let life = KILL_EVENT_TICKS[usize::from(e.style).min(4)];
+                now.wrapping_sub(e.started) < life
+            });
+        if on(host, "killfx") {
+            self.tick_dying(host, now);
+        } else {
+            self.dying.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        }
+        self.update_timers(host, now);
+        if on(host, "breadcrumbs") {
+            let position = host
+                .local_player()
+                .and_then(|player| player.entity().position(host));
+            if let Some(pos) = position {
+                let mut crumbs = self.breadcrumbs.lock().unwrap_or_else(|p| p.into_inner());
+                let moved = crumbs
+                    .last()
+                    .is_none_or(|last| logic::distance(*last, pos) > 0.35);
+                if moved && self.tick.load(Relaxed) % 2 == 0 {
+                    if crumbs.len() >= 120 {
+                        crumbs.remove(0);
+                    }
+                    crumbs.push([pos[0], pos[1] + 0.12, pos[2]]);
+                }
+            }
+        } else {
+            self.breadcrumbs.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        }
+    }
+
+    /// Tick hidden dying bodies: spawn the explosion once, then trailing ash.
+    fn tick_dying(&self, host: &mut dyn ClientHost, now: u32) {
+        let mut bodies = std::mem::take(&mut *self.dying.lock().unwrap_or_else(|p| p.into_inner()));
+        let accent = accent_rgb(host);
+        let tau = std::f64::consts::TAU;
+        bodies.retain_mut(|body| {
+            let age = now.wrapping_sub(body.started);
+            if age >= DYING_FX_TICKS {
+                return false;
+            }
+            let at = body.at;
+            if !body.effect_done {
+                body.effect_done = true;
+                let center = [at[0], body.min[1] + 0.25, at[2]];
+                spawn_particle(host, &PK_EXPLOSION_EMITTER, center, [0.0, 0.05, 0.0]);
+                spawn_particle(host, &PK_EXPLOSION, [at[0], at[1] + 0.2, at[2]], [0.0, 0.1, 0.0]);
+                spawn_particle(host, &PK_FLASH, [at[0], at[1] + 0.3, at[2]], [0.0, 0.0, 0.0]);
+                let height = (body.max[1] - body.min[1]).max(0.4);
+                let mut rng = visuals::Rng::new(body.seed);
+                let mut bits = 20u32;
+                if on(host, "fpsboost") {
+                    bits = 10;
+                }
+                for i in 0..bits {
+                    let angle = rng.range(0.0, tau);
+                    let speed = rng.range(0.8, 3.2);
+                    let up = rng.range(0.4, 2.6);
+                    let pos = [
+                        at[0] + angle.cos() * rng.range(0.1, 0.35),
+                        body.min[1] + rng.range(0.1, height),
+                        at[2] + angle.sin() * rng.range(0.1, 0.35),
+                    ];
+                    let vel = [angle.cos() * speed, up, angle.sin() * speed];
+                    let key = match i % 5 {
+                        0 => &PK_FLAME,
+                        1 => &PK_SPARK,
+                        2 => &PK_LARGE_SMOKE,
+                        3 => &PK_ASH,
+                        _ => &PK_SMOKE,
+                    };
+                    spawn_particle(host, key, pos, vel);
+                }
+                if let Some(key) = PK_DUST.get() {
+                    let col = visuals::mix_rgb(accent, [1.0, 0.62, 0.18], 0.55);
+                    for i in 0..8 {
+                        let angle = i as f64 / 8.0 * tau;
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, col, 1.25),
+                            [at[0], body.min[1] + height * 0.5, at[2]],
+                            [angle.cos() * 0.9, 0.55, angle.sin() * 0.9],
+                        );
+                    }
+                }
+            }
+            if age < 24 && age % 3 == 1 {
+                let mut rng = visuals::Rng::new(body.seed ^ (age.wrapping_mul(104_729) + 17));
+                let height = (body.max[1] - body.min[1]).max(0.4);
+                let pos = [
+                    at[0] + rng.range(-0.4, 0.4),
+                    body.min[1] + rng.range(0.1, height),
+                    at[2] + rng.range(-0.4, 0.4),
+                ];
+                let vel = [rng.range(-0.15, 0.15), rng.range(0.15, 0.5), rng.range(-0.15, 0.15)];
+                spawn_particle(host, &PK_ASH, pos, vel);
+                if age % 6 == 1 {
+                    spawn_particle(host, &PK_WHITE_ASH, pos, vel);
+                }
+                if age < 11 {
+                    spawn_particle(host, &PK_SMOKE, [pos[0], pos[1] + 0.2, pos[2]], vel);
+                }
+            }
+            true
+        });
+        *self.dying.lock().unwrap_or_else(|p| p.into_inner()) = bodies;
+    }
+
+    /// Refresh the tracked primed TNT and end crystals for the HUD timers.
+    fn update_timers(&self, host: &dyn ClientHost, now: u32) {
+        let tnt_on = on(host, "tnttimer");
+        let crystal_on = on(host, "crystaltimer");
+        let mut timers = self.timer_entities.lock().unwrap_or_else(|p| p.into_inner());
+        if !tnt_on && !crystal_on {
+            timers.clear();
+            return;
+        }
+        let (Some(camera), Some(player)) = (host.camera(), host.local_player()) else {
+            timers.clear();
+            return;
+        };
+        let Some(level) = player.level(host) else {
+            timers.clear();
+            return;
+        };
+        let eye = camera.position;
+        let range = 64.0;
+        let min = [eye[0] - range, eye[1] - range, eye[2] - range];
+        let max = [eye[0] + range, eye[1] + range, eye[2] + range];
+        let entities = level.entities_in(host, min, max).unwrap_or_default();
+        let cap = if on(host, "fpsboost") { 32 } else { 96 };
+        let mut fresh = Vec::new();
+        for e in entities {
+            if fresh.len() >= cap {
+                break;
+            }
+            let Some(kind) = e.kind(host) else { continue };
+            let kind_id = kind.id(host);
+            let crystal = kind_id == "minecraft:end_crystal";
+            let tnt = kind_id == "minecraft:tnt";
+            if !(crystal && crystal_on) && !(tnt && tnt_on) {
+                continue;
+            }
+            let Some(bounds) = e.bounding_box(host) else { continue };
+            let center = Aabb::from_corners(bounds[0], bounds[1]).center();
+            let since = timers
+                .iter()
+                .find(|t| t.id == e.id() && t.crystal == crystal)
+                .map(|t| t.since)
+                .unwrap_or(now);
+            fresh.push(TrackedTimer { id: e.id(), since, crystal, pos: center });
+        }
+        *timers = fresh;
+    }
+
+    fn custom_particles(&self, host: &mut dyn ClientHost, at: [f64; 3], sharpness: bool) {
+        let style = host.setting_choice("particle_style").unwrap_or(0).min(4);
+        let now = self.tick_now();
+        let mult = f64_of(host, "particle_mult", 2.0).clamp(1.0, 5.0);
+        let mut count = (6.0 * mult).round() as u32;
+        if on(host, "fpsboost") {
+            count = count.min(12);
+        }
+        let count = count.max(1);
+        let scale = f64_of(host, "particle_scale", 0.8).clamp(0.2, 2.0) as f32;
+        let spread = if sharpness { 0.45 } else { 0.35 };
+        let up_bias = if sharpness { 0.36 } else { 0.22 };
+        let tau = std::f64::consts::TAU;
+        for i in 0..count {
+            let (a, b) = particle_colors(host, now, i, sharpness);
+            let angle = i as f64 / count as f64 * tau
+                + now as f64 * 0.17
+                + if sharpness { 0.5 } else { 0.0 };
+            let f = (i % 5) as f64 / 4.0;
+            let radius = spread * (0.55 + f * 0.65);
+            let position = [
+                at[0] + angle.cos() * radius,
+                at[1] + (f - 0.2) * 0.95,
+                at[2] + angle.sin() * radius,
+            ];
+            let speed = 0.28 + mult * 0.06;
+            let velocity = [
+                angle.cos() * speed,
+                up_bias + (i % 3) as f64 * 0.08,
+                angle.sin() * speed,
+            ];
+            let rgb = if i % 2 == 0 { a } else { b };
+            match style {
+                // КРИТ: vanilla crit streaks, tinted with coloured dust.
+                0 => {
+                    spawn_particle(host, &PK_CRIT, position, velocity);
+                    if let Some(key) = PK_DUST.get() {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, rgb, scale * 0.8),
+                            position,
+                            velocity,
+                        );
+                    }
+                }
+                // ЧАРЫ: enchant glyphs plus a dust colour transition.
+                1 => {
+                    spawn_particle(host, &PK_ENCHANT, position, velocity);
+                    if let Some(key) = PK_DUST_TRANSITION.get() {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust_transition(*key, a, b, scale),
+                            position,
+                            velocity,
+                        );
+                    }
+                }
+                // ИСКРЫ: electric sparks, end-rod glints and coloured dust.
+                2 => {
+                    spawn_particle(host, &PK_SPARK, position, velocity);
+                    if i % 2 == 0 {
+                        spawn_particle(
+                            host,
+                            &PK_END_ROD,
+                            position,
+                            [velocity[0] * 0.5, velocity[1] + 0.1, velocity[2] * 0.5],
+                        );
+                    }
+                    if let Some(key) = PK_DUST.get() {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, rgb, scale * 0.6),
+                            position,
+                            velocity,
+                        );
+                    }
+                }
+                // ПЫЛЬ: coloured dust in the chosen palette.
+                3 => {
+                    if let Some(key) = PK_DUST.get() {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, rgb, scale),
+                            position,
+                            velocity,
+                        );
+                    }
+                }
+                // ГРАДИЕНТ: particles that shift from the first colour to the second.
+                _ => {
+                    if let Some(key) = PK_DUST_TRANSITION.get() {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust_transition(*key, a, b, scale),
+                            position,
+                            velocity,
+                        );
+                    }
+                    if i % 3 == 0
+                        && let Some(key) = PK_DUST.get()
+                    {
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, rgb, scale * 0.7),
+                            position,
+                            velocity,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -2440,56 +4030,196 @@ impl Mod {
         }
     }
 
-    /// Kill effect: a firework-like burst of spark, flame and end-rod particles.
+    /// Kill effect: one of five styles, with particles here and procedural
+    /// geometry queued in `kill_events` for the world pass.
     fn kill_fx(&self, host: &mut dyn ClientHost, at: [f64; 3]) {
         let now = self.tick_now();
-        if host.setting_choice("killeffect_style").unwrap_or(0) == 1 {
-            let accent = acc(host) & 0x00ff_ffff;
-            let request = FireworksRequest {
-                at: [at[0], at[1] + 0.9, at[2]],
-                velocity: [0.0, 0.06, 0.0],
-                explosions: vec![
-                    FireworkExplosion {
-                        shape: FireworkShape::Star,
-                        colors: vec![accent],
-                        fade_colors: vec![0xff_ffff],
-                        trail: true,
-                        twinkle: true,
-                    },
-                    FireworkExplosion {
-                        shape: FireworkShape::Burst,
-                        colors: vec![accent],
-                        fade_colors: Vec::new(),
-                        trail: false,
-                        twinkle: true,
-                    },
-                ],
-                audible: true,
-            };
-            let _ = host.create_fireworks(&request);
-            return;
+        let style = host.setting_choice("killeffect_style").unwrap_or(0).min(4) as u8;
+        let accent = acc(host);
+        let ar = accent_rgb(host);
+        let seed = now
+            .wrapping_mul(2_654_435_761)
+            ^ (at[0] as i32 as u32).rotate_left(7)
+            ^ (at[2] as i32 as u32).rotate_left(13);
+        {
+            let mut events = self.kill_events.lock().unwrap_or_else(|p| p.into_inner());
+            if events.len() >= 16 {
+                events.remove(0);
+            }
+            events.push(KillEvent { style, at, started: now, seed, accent: ar });
         }
         let tau = std::f64::consts::TAU;
-        for i in 0..18 {
-            let angle = i as f64 / 18.0 * tau;
-            let up = 0.10 + ((i * 13 + now * 3) % 30) as f64 * 0.012;
-            let at = [at[0] + angle.cos() * 0.35, at[1] + 0.6, at[2] + angle.sin() * 0.35];
-            let velocity = [angle.cos() * 1.2, up + 0.5, angle.sin() * 1.2];
-            if let Some(key) = PK_SPARK.get() {
-                let _ = host.add_particle(&ParticleOptions::simple(*key), at, velocity);
+        let mut rng = visuals::Rng::new(seed);
+        match style {
+            // МОЛНИЯ
+            0 => {
+                let cool = visuals::mix_rgb(ar, [0.78, 0.9, 1.0], 0.65);
+                let count = if on(host, "fpsboost") { 18 } else { 36 };
+                for i in 0..count {
+                    let angle = rng.range(0.0, tau);
+                    let speed = rng.range(1.0, 4.0);
+                    let pos = [
+                        at[0] + rng.range(-0.5, 0.5),
+                        at[1] + rng.range(0.0, 1.6),
+                        at[2] + rng.range(-0.5, 0.5),
+                    ];
+                    let vel = [angle.cos() * speed, rng.range(0.2, 2.5), angle.sin() * speed];
+                    if let Some(key) = PK_DUST.get() {
+                        let rgb = if i % 3 == 0 { [0.92, 0.97, 1.0] } else { cool };
+                        let _ = host.add_particle(&ParticleOptions::dust(*key, rgb, 1.1), pos, vel);
+                    }
+                    if i % 3 == 0 {
+                        spawn_particle(host, &PK_SPARK, pos, [vel[0] * 0.6, 1.2, vel[2] * 0.6]);
+                    }
+                }
+                spawn_particle(host, &PK_FLASH, [at[0], at[1] + 1.0, at[2]], [0.0; 3]);
+                spawn_particle(host, &PK_END_ROD, [at[0], at[1] + 1.4, at[2]], [0.0, 0.4, 0.0]);
             }
-            if let Some(key) = PK_END_ROD.get() {
-                let _ = host.add_particle(&ParticleOptions::simple(*key), at, velocity);
+            // ВЗРЫВ
+            1 => {
+                spawn_particle(host, &PK_EXPLOSION_EMITTER, [at[0], at[1] + 0.2, at[2]], [0.0, 0.1, 0.0]);
+                spawn_particle(host, &PK_EXPLOSION, [at[0], at[1] + 0.5, at[2]], [0.0, 0.2, 0.0]);
+                let count = if on(host, "fpsboost") { 14 } else { 28 };
+                for i in 0..count {
+                    let angle = rng.range(0.0, tau);
+                    let speed = rng.range(0.6, 2.8);
+                    let pos = [
+                        at[0] + angle.cos() * 0.2,
+                        at[1] + rng.range(0.1, 0.9),
+                        at[2] + angle.sin() * 0.2,
+                    ];
+                    let vel = [angle.cos() * speed, rng.range(0.5, 2.4), angle.sin() * speed];
+                    match i % 4 {
+                        0 => spawn_particle(host, &PK_FLAME, pos, vel),
+                        1 => spawn_particle(
+                            host,
+                            &PK_LARGE_SMOKE,
+                            pos,
+                            [vel[0] * 0.5, vel[1] * 0.6, vel[2] * 0.5],
+                        ),
+                        2 => spawn_particle(host, &PK_SMOKE, pos, vel),
+                        _ => spawn_particle(host, &PK_SPARK, pos, vel),
+                    }
+                }
+                if let Some(key) = PK_DUST.get() {
+                    let hot = visuals::mix_rgb(ar, [1.0, 0.55, 0.12], 0.6);
+                    for i in 0..10 {
+                        let angle = i as f64 / 10.0 * tau;
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, hot, 1.3),
+                            [at[0], at[1] + 0.5, at[2]],
+                            [angle.cos() * 1.4, 0.8, angle.sin() * 1.4],
+                        );
+                    }
+                }
             }
-        }
-        for i in 0..8 {
-            let angle = i as f64 / 8.0 * tau + 0.4;
-            if let Some(key) = PK_CRIT.get() {
-                let _ = host.add_particle(
-                    &ParticleOptions::simple(*key),
-                    [at[0], at[1] + 0.4, at[2]],
-                    [angle.cos() * 0.8, 0.9, angle.sin() * 0.8],
-                );
+            // САЛЮТ
+            2 => {
+                let accent24 = accent & 0x00ff_ffff;
+                let request = FireworksRequest {
+                    at: [at[0], at[1] + 0.9, at[2]],
+                    velocity: [0.0, 0.06, 0.0],
+                    explosions: vec![
+                        FireworkExplosion {
+                            shape: FireworkShape::Star,
+                            colors: vec![accent24],
+                            fade_colors: vec![0xff_ffff],
+                            trail: true,
+                            twinkle: true,
+                        },
+                        FireworkExplosion {
+                            shape: FireworkShape::Burst,
+                            colors: vec![0x9fdcff],
+                            fade_colors: vec![0xffffff],
+                            trail: false,
+                            twinkle: true,
+                        },
+                        FireworkExplosion {
+                            shape: FireworkShape::LargeBall,
+                            colors: vec![0xffe08a, accent24],
+                            fade_colors: Vec::new(),
+                            trail: true,
+                            twinkle: false,
+                        },
+                    ],
+                    audible: true,
+                };
+                let _ = host.create_fireworks(&request);
+                let count = if on(host, "fpsboost") { 12 } else { 24 };
+                for i in 0..count {
+                    let angle = i as f64 / count as f64 * tau;
+                    let vel = [
+                        angle.cos() * 1.4,
+                        1.8 + (i % 4) as f64 * 0.25,
+                        angle.sin() * 1.4,
+                    ];
+                    let pos = [at[0], at[1] + 0.8, at[2]];
+                    spawn_particle(host, &PK_FIREWORK, pos, vel);
+                    if i % 2 == 0 {
+                        spawn_particle(host, &PK_SPARK, pos, vel);
+                    }
+                }
+            }
+            // ОБЛАКО
+            3 => {
+                let cool = visuals::mix_rgb(ar, [0.85, 0.9, 1.0], 0.55);
+                let count = if on(host, "fpsboost") { 14 } else { 30 };
+                for i in 0..count {
+                    let angle = rng.range(0.0, tau);
+                    let radius = rng.range(0.2, 1.3);
+                    let pos = [
+                        at[0] + angle.cos() * radius,
+                        at[1] + rng.range(0.1, 1.5),
+                        at[2] + angle.sin() * radius,
+                    ];
+                    let vel = [angle.cos() * 0.35, rng.range(0.05, 0.45), angle.sin() * 0.35];
+                    match i % 5 {
+                        0 => spawn_particle(host, &PK_POOF, pos, vel),
+                        1 => spawn_particle(host, &PK_LARGE_SMOKE, pos, vel),
+                        2 => spawn_particle(host, &PK_WHITE_ASH, pos, vel),
+                        3 => spawn_particle(host, &PK_SMOKE, pos, vel),
+                        _ => spawn_particle(host, &PK_ASH, pos, vel),
+                    }
+                }
+                if let Some(key) = PK_DUST.get() {
+                    for i in 0..10 {
+                        let angle = i as f64 / 10.0 * tau;
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, cool, 1.4),
+                            [
+                                at[0] + angle.cos() * 0.55,
+                                at[1] + 0.9,
+                                at[2] + angle.sin() * 0.55,
+                            ],
+                            [angle.cos() * 0.25, 0.12, angle.sin() * 0.25],
+                        );
+                    }
+                }
+            }
+            // ПРЕДМЕТЫ
+            _ => {
+                let count = if on(host, "fpsboost") { 12 } else { 24 };
+                let gold = visuals::mix_rgb(ar, [1.0, 0.85, 0.45], 0.5);
+                for i in 0..count {
+                    let angle = rng.range(0.0, tau);
+                    let speed = rng.range(1.0, 3.0);
+                    let pos = [at[0], at[1] + 0.6, at[2]];
+                    let vel = [angle.cos() * speed, rng.range(1.2, 3.2), angle.sin() * speed];
+                    spawn_particle(
+                        host,
+                        &PK_POOF,
+                        pos,
+                        [vel[0] * 0.4, vel[1] * 0.4, vel[2] * 0.4],
+                    );
+                    spawn_particle(host, &PK_SPARK, pos, vel);
+                    if i % 2 == 0 {
+                        spawn_particle(host, &PK_END_ROD, pos, vel);
+                    }
+                    if let Some(key) = PK_DUST.get() {
+                        let rgb = if i % 3 == 0 { ar } else { gold };
+                        let _ = host.add_particle(&ParticleOptions::dust(*key, rgb, 0.7), pos, vel);
+                    }
+                }
             }
         }
     }
@@ -2779,9 +4509,10 @@ impl Mod {
                 self.wind_slot.store(sel, Relaxed);
                 self.wind_scan.store(0, Relaxed);
                 let back = self.weapon_slot.load(Relaxed);
-                if back >= 0 && back != sel {
+                if back >= 0 && back <= 8 && back != sel {
                     let _ = host.select_hotbar_slot(back as u8);
                 }
+                self.weapon_slot.store(-1, Relaxed);
                 return true;
             }
             return false;
@@ -3105,6 +4836,18 @@ impl Hooks for Mod {
         PK_SPARK.get_or_init(|| r.particle_key("minecraft:electric_spark"));
         PK_END_ROD.get_or_init(|| r.particle_key("minecraft:end_rod"));
         PK_DUST.get_or_init(|| r.particle_key("minecraft:dust"));
+        PK_DUST_TRANSITION.get_or_init(|| r.particle_key("minecraft:dust_color_transition"));
+        PK_ASH.get_or_init(|| r.particle_key("minecraft:ash"));
+        PK_WHITE_ASH.get_or_init(|| r.particle_key("minecraft:white_ash"));
+        PK_SMOKE.get_or_init(|| r.particle_key("minecraft:smoke"));
+        PK_LARGE_SMOKE.get_or_init(|| r.particle_key("minecraft:large_smoke"));
+        PK_EXPLOSION.get_or_init(|| r.particle_key("minecraft:explosion"));
+        PK_EXPLOSION_EMITTER.get_or_init(|| r.particle_key("minecraft:explosion_emitter"));
+        PK_FIREWORK.get_or_init(|| r.particle_key("minecraft:firework"));
+        PK_FLASH.get_or_init(|| r.particle_key("minecraft:flash"));
+        PK_POOF.get_or_init(|| r.particle_key("minecraft:poof"));
+        PK_FLAME.get_or_init(|| r.particle_key("minecraft:flame"));
+        self.pearl_item.get_or_init(|| r.item_key("minecraft:ender_pearl"));
         WIND_ITEM.get_or_init(|| r.item_key("minecraft:wind_charge"));
         SWORD_ITEMS.get_or_init(|| ["wooden", "stone", "iron", "golden", "diamond", "netherite"]
             .iter().map(|material| r.item_key(&format!("minecraft:{material}_sword"))).collect());
@@ -3152,6 +4895,11 @@ impl Hooks for Mod {
             SettingSpec::toggle("customsky", "Космическое небо", false),
             SettingSpec::toggle("killaura", "Килаура", false),
             SettingSpec::toggle("automine", "Автодобыча алмазов", false),
+            SettingSpec::toggle("automine_return", "Автодобыча: возврат домой", true),
+            SettingSpec::choice("automine_trigger", "Автодобыча: условие возврата", ["ИНВЕНТАРЬ", "ПРОЧНОСТЬ", "АЛМАЗЫ"], 0),
+            SettingSpec::range("automine_target", "Автодобыча: алмазов до возврата", 1.0, 64.0, 1.0, 16.0),
+            SettingSpec::toggle("automine_bridge", "Автодобыча: умные мосты", true),
+            SettingSpec::toggle("automine_smooth", "Автодобыча: плавное движение", true),
             SettingSpec::toggle("hvh", "ХвХ: орбита", false),
 
 
@@ -3204,12 +4952,29 @@ impl Hooks for Mod {
             SettingSpec::toggle("clearfog", "Без тумана", false),
             SettingSpec::toggle("xhair", "Настройка прицела", false),
             SettingSpec::toggle("blockoverlay", "Выделение блока", false),
+            SettingSpec::toggle("glassblock", "Стекло блока", true),
+            SettingSpec::choice("glass_color", "Стекло: цвет", ["ОСНОВНОЙ", "БЕЛЫЙ", "ЛЕДЯНОЙ", "ФИОЛЕТОВЫЙ"], 0),
+            SettingSpec::range("glass_alpha", "Стекло: прозрачность, %", 4.0, 40.0, 1.0, 16.0),
+            SettingSpec::range("glass_width", "Стекло: толщина контура", 1.0, 5.0, 0.5, 2.0),
+            SettingSpec::toggle("glass_edges", "Стекло: светящиеся края", true),
+            SettingSpec::toggle("glass_through", "Стекло: сквозь стены", true),
+            SettingSpec::toggle("glass_shimmer", "Стекло: блик", true),
             SettingSpec::toggle("trails", "Следы", false),
             SettingSpec::toggle("keystrokes", "Нажатия клавиш", false),
             SettingSpec::toggle("cps", "Счётчик кликов", false),
             SettingSpec::toggle("potionhud", "Эффекты зелий", false),
-            SettingSpec::toggle("killeffect", "Эффекты убийства", false),
-            SettingSpec::choice("killeffect_style", "Стиль убийства", ["ИСКРЫ", "ФЕЙЕРВЕРК"], 0),
+            SettingSpec::toggle("killeffect", "Эффекты убийства", true),
+            SettingSpec::choice("killeffect_style", "Стиль убийства", ["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ"], 0),
+            SettingSpec::toggle("hitcolor", "Hit Color", true),
+            SettingSpec::choice("hitcolor_mode", "Hit Color: режим", ["ЦВЕТ", "ГРАДИЕНТ", "RGB"], 0),
+            SettingSpec::range("hitcolor_alpha", "Hit Color: прозрачность, %", 5.0, 100.0, 5.0, 60.0),
+            SettingSpec::range("hitcolor_r", "Hit Color: красный", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::range("hitcolor_g", "Hit Color: зелёный", 0.0, 255.0, 1.0, 45.0),
+            SettingSpec::range("hitcolor_b", "Hit Color: синий", 0.0, 255.0, 1.0, 140.0),
+            SettingSpec::range("hitcolor_r2", "Hit Color: красный 2", 0.0, 255.0, 1.0, 90.0),
+            SettingSpec::range("hitcolor_g2", "Hit Color: зелёный 2", 0.0, 255.0, 1.0, 200.0),
+            SettingSpec::range("hitcolor_b2", "Hit Color: синий 2", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::toggle("killfx", "Kill FX", true),
             SettingSpec::toggle("glow", "Светящиеся контуры", false),
             SettingSpec::toggle("lowfire", "Низкий огонь", false),
             SettingSpec::toggle("clearwater", "Прозрачная вода", false),
@@ -3219,6 +4984,12 @@ impl Hooks for Mod {
             SettingSpec::toggle("cosmetics", "Плащ и крылья", false),
             SettingSpec::choice("cosmetic_style", "Стиль косметики", ["ПЛАЩ", "КРЫЛЬЯ", "НИМБ"], 0),
             SettingSpec::choice("trail_style", "Стиль следа", ["ТОЧКИ", "ЛИНИЯ"], 0),
+            SettingSpec::toggle("tnttimer", "Таймер TNT", false),
+            SettingSpec::toggle("crystaltimer", "Таймер кристаллов", false),
+            SettingSpec::toggle("pearlprediction", "Траектория жемчуга", false),
+            SettingSpec::toggle("nametags", "Имена через стены", false),
+            SettingSpec::toggle("chams", "Подсветка через стены", false),
+            SettingSpec::toggle("breadcrumbs", "Следы пути", false),
             SettingSpec::range("speed", "Скорость камеры", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP, fc::DEFAULT_SPEED),
             SettingSpec::range("ka_range", "Дальность килауры", 2.5, 6.0, 0.1, 3.0),
             SettingSpec::range("ka_speed", "Скорость наведения", 1.0, 100.0, 1.0, 40.0),
@@ -3256,7 +5027,9 @@ impl Hooks for Mod {
             SettingSpec::toggle("freelook", "Обзор от третьего лица", false),
             SettingSpec::toggle("clearlava", "Без тумана лавы", false),
             SettingSpec::toggle("guiblur", "Размытие меню", true),
-            SettingSpec::toggle("particles", "Частицы удара", false),
+            SettingSpec::toggle("particles", "Частицы удара", true),
+            SettingSpec::toggle("particle_crit", "Частицы крита", true),
+            SettingSpec::toggle("particle_sharpness", "Частицы остроты", true),
             SettingSpec::toggle("modulelist", "Активные функции", true),
             SettingSpec::toggle("scoreboard", "Скрыть таблицу", false),
             SettingSpec::toggle("nickswitcher", "Смена ника", false),
@@ -3280,7 +5053,14 @@ impl Hooks for Mod {
             SettingSpec::range("freelook_distance", "Расстояние обзора", 1.0, 6.0, 0.5, 4.0),
             SettingSpec::choice("xhair_color", "Цвет прицела", ["ОСНОВНОЙ", "RGB"], 0),
             SettingSpec::choice("block_color", "Цвет блока", ["ОСНОВНОЙ", "БЕЛЫЙ", "КРАСНЫЙ", "ЗЕЛЁНЫЙ"], 0),
-            SettingSpec::choice("particle_style", "Стиль частиц", ["КРИТ", "ИСКРЫ", "ПЫЛЬ"], 0),
+            SettingSpec::choice("particle_style", "Стиль частиц", ["КРИТ", "ЧАРЫ", "ИСКРЫ", "ПЫЛЬ", "ГРАДИЕНТ"], 0),
+            SettingSpec::choice("particle_color_mode", "Цвет частиц", ["ОСНОВНОЙ", "СВОЙ ЦВЕТ", "РАДУГА"], 0),
+            SettingSpec::range("particle_r", "Частицы: красный", 0.0, 255.0, 1.0, 90.0),
+            SettingSpec::range("particle_g", "Частицы: зелёный", 0.0, 255.0, 1.0, 200.0),
+            SettingSpec::range("particle_b", "Частицы: синий", 0.0, 255.0, 1.0, 255.0),
+            SettingSpec::range("particle_r2", "Частицы: красный 2", 0.0, 255.0, 1.0, 185.0),
+            SettingSpec::range("particle_g2", "Частицы: зелёный 2", 0.0, 255.0, 1.0, 110.0),
+            SettingSpec::range("particle_b2", "Частицы: синий 2", 0.0, 255.0, 1.0, 255.0),
             SettingSpec::choice("nick_style", "Отображаемый ник", ["STEVE", "ALEX", "NOTCH", "HEROBRINE"], 0),
         ];
         for spec in specs {
@@ -3322,6 +5102,7 @@ impl Hooks for Mod {
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         let tick = self.tick.fetch_add(1, Relaxed).wrapping_add(1);
+        self.load_account(host);
         self.combat_clock(host);
         self.storage.lock().unwrap_or_else(|p| p.into_inner()).tick(host,
             on(host, "chestfinder"), f64_of(host, "chest_radius", 1000.0).clamp(16.0,1000.0), tick);
@@ -3330,12 +5111,31 @@ impl Hooks for Mod {
         }
         if let Some(player) = host.local_player() {
             LOCAL_ID.store(player.entity().id(), Relaxed);
+            let health = host
+                .living(player.entity())
+                .and_then(|living| living.health(host))
+                .unwrap_or(0.0);
+            let previous = f32::from_bits(self.local_hp.load(Relaxed));
+            if health > 0.0 {
+                if previous > 0.0 && health < previous && on(host, "hitcolor") {
+                    let bounds = player.entity().bounding_box(host).unwrap_or([
+                        [0.0, 0.0, 0.0],
+                        [0.6, 1.8, 0.6],
+                    ]);
+                    self.add_hit_fx(host, 0, bounds[0], bounds[1], tick);
+                }
+                self.local_hp.store(health.to_bits(), Relaxed);
+            } else {
+                self.local_hp.store(0, Relaxed);
+            }
         } else {
             LOCAL_ID.store(0, Relaxed);
             self.hit_watch.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            self.local_hp.store(0, Relaxed);
         }
         self.update_freelook(host);
         self.update_hit_effects(host);
+        self.tick_visual_fx(host, tick);
         let mine_enabled = on(host, "automine") && !self.menu.load(Relaxed) && !fc::active() && perspective::view().is_none();
         self.mining.lock().unwrap_or_else(|p| p.into_inner()).tick(host, mine_enabled);
         let local_position = host.local_player().and_then(|player| player.entity().position(host));
@@ -3556,6 +5356,47 @@ impl Hooks for Mod {
         }
     }
 
+    fn render_living_pre(&self, host: &dyn ClientHost, event: &mut RenderLivingPreEvent<'_>) -> Flow {
+        let id = event.entity.id;
+        if id == 0 || id == LOCAL_ID.load(Relaxed) {
+            return Flow::Continue;
+        }
+        let now = self.tick.load(Relaxed);
+        // Kill FX: hide the vanilla dying body and let the procedural effect
+        // (drawn in the world pass) take its place.
+        if event.entity.death_time > 0 && on(host, "killfx") {
+            if let Some(bounds) = host.entity(id).and_then(|e| e.bounding_box(host)) {
+                let mut bodies = self.dying.lock().unwrap_or_else(|p| p.into_inner());
+                if !bodies.iter().any(|body| body.id == id) {
+                    if bodies.len() >= 24 {
+                        bodies.remove(0);
+                    }
+                    let seed = id.wrapping_mul(2_654_435_761) ^ now.wrapping_mul(40_503);
+                    bodies.push(DyingBody {
+                        id,
+                        at: Aabb::from_corners(bounds[0], bounds[1]).center(),
+                        min: bounds[0],
+                        max: bounds[1],
+                        started: now,
+                        seed,
+                        effect_done: false,
+                    });
+                }
+            }
+            event.cancelled = true;
+            return Flow::Continue;
+        }
+        // Hit Color: the vanilla hurt flash starts at hurt_time 9; queue the
+        // entity so the next tick can flash it in the chosen colour.
+        if event.entity.hurt_time >= 9 && on(host, "hitcolor") {
+            let mut pending = self.pending_hits.lock().unwrap_or_else(|p| p.into_inner());
+            if pending.len() < 64 && !pending.iter().any(|(p, since)| *p == id && now.wrapping_sub(*since) < 3) {
+                pending.push((id, now));
+            }
+        }
+        Flow::Continue
+    }
+
     fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
         self.draw_hand(host, event)
     }
@@ -3570,6 +5411,14 @@ impl Hooks for Mod {
 
     fn client_level_unload(&self, _: &mut dyn ClientHost, _: &mut mod_api::ClientLevelUnloadEvent<'_>) {
         self.storage.lock().unwrap_or_else(|p| p.into_inner()).reset();
+        self.hit_fx.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.pending_hits.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.kill_events.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.dying.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.timer_entities.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.breadcrumbs.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.hit_watch.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.local_hp.store(0, Relaxed);
     }
 
     /// Packet criticals: hold the player's own attack packet back, jump, and
@@ -4117,7 +5966,7 @@ impl Hooks for Mod {
         if host.mod_screen() == Some(ID) {
             if on(host, "guiblur") { let _ = host.apply_screen_blur(); }
             let [w, h] = event.batch.size();
-            event.batch.fill_gradient([0.0, 0.0, w, h], 0xa60a0c10, 0xd4040609);
+            event.batch.fill_gradient([0.0, 0.0, w, h], 0x4d07090d, 0x8005080b);
             Flow::Cancel
         } else {
             Flow::Continue
@@ -4125,6 +5974,10 @@ impl Hooks for Mod {
     }
 
     fn screen_render_pre(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPreEvent<'_>) -> Flow {
+        if event.screen.id == "title" {
+            // Replace the vanilla panorama title with our winter screen.
+            return Flow::Cancel;
+        }
         if on(host, "guiblur") && host.playing() && event.screen.id != "chat" {
             let _ = host.apply_screen_blur();
         }
@@ -4134,6 +5987,12 @@ impl Hooks for Mod {
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() == Some(ID) {
             self.draw_menu(host, &mut *event.draw, event.screen.mouse);
+            return;
+        }
+        if event.screen.id == "title" {
+            let mouse = event.screen.mouse;
+            let partial = event.screen.partial_tick;
+            self.draw_title_screen(host, &mut *event.draw, mouse, partial);
         }
     }
 
@@ -4142,6 +6001,35 @@ impl Hooks for Mod {
             self.set_menu(false);
             self.killaura.lock().unwrap_or_else(|p|p.into_inner()).pause(aura::Status::Paused);
         }
+        if event.screen.id == "title" {
+            self.acct_open.store(false, Relaxed);
+            self.acct_focus.store(false, Relaxed);
+        }
+    }
+
+    fn screen_char_typed_pre(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ScreenCharTypedPreEvent<'_>,
+    ) -> Flow {
+        if event.screen.id == "title" && self.acct_open.load(Relaxed) {
+            let editing = self.acct_focus.load(Relaxed) && event.modifiers & 0b1110 == 0;
+            if editing {
+                let c = event.c;
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    let mut input = self.acct_input.lock().unwrap_or_else(|p| p.into_inner());
+                    if input.len() < 16 {
+                        input.push(c);
+                        drop(input);
+                        if let Ok(mut msg) = self.acct_msg.lock() {
+                            msg.clear();
+                        }
+                    }
+                }
+            }
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
 
     fn screen_key_pressed_pre(
@@ -4149,6 +6037,12 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
+        if host.mod_screen() == Some(ID) {
+            return self.key_multi(host, event);
+        }
+        if event.screen.id == "title" && self.acct_open.load(Relaxed) {
+            return self.acct_key(host, event);
+        }
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
         }
@@ -4211,6 +6105,12 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
+        if host.mod_screen() == Some(ID) {
+            return self.mouse_press_multi(host, event);
+        }
+        if event.screen.id == "title" {
+            return self.title_mouse(host, event);
+        }
         if host.mod_screen() != Some(ID) || event.button > 1 {
             return Flow::Continue;
         }
@@ -4294,6 +6194,9 @@ impl Hooks for Mod {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        if host.mod_screen() == Some(ID) {
+            return self.scroll_multi(host, event);
+        }
         if host.mod_screen() != Some(ID) { return Flow::Continue; }
         let l = lay(f32::from_bits(self.scr_w.load(Relaxed)), f32::from_bits(self.scr_h.load(Relaxed)));
         let steps = -event.scroll[1].signum() as i32;
@@ -4325,6 +6228,9 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenMouseDraggedPreEvent<'_>,
     ) -> Flow {
+        if host.mod_screen() == Some(ID) {
+            return self.drag_multi(host, event);
+        }
         if host.mod_screen() != Some(ID) || event.button != 0 {
             return Flow::Continue;
         }
@@ -4396,6 +6302,9 @@ impl Mod {
         if on(host, "esp3d") {
             flags |= ESP_3D;
         }
+        if on(host, "nametags") {
+            flags |= ESP_NAMETAGS;
+        }
         flags
     }
 
@@ -4439,7 +6348,8 @@ impl Mod {
         let fill = flags & ESP_FILL != 0;
         let show_hp = flags & ESP_HP != 0;
         let boxed = flags & ESP_3D != 0 && esp3d_range > 0.0;
-        let players_only = flags & ESP_PLAYERS != 0;
+        let nametags = flags & ESP_NAMETAGS != 0;
+        let players_only = flags & ESP_PLAYERS != 0 && !nametags;
         let yaw = (camera.yaw as f64).to_radians();
         let right = [-yaw.cos(), 0.0, -yaw.sin()];
         let cap = if on(host, "fpsboost") { 64 } else { ESP_MAX_ITEMS };
@@ -4617,7 +6527,11 @@ impl Mod {
         host: &dyn ClientHost,
     ) -> std::sync::MutexGuard<'_, Option<EspCache>> {
         let (esp_range, esp3d_range, tracer_range) = Self::esp_ranges(host);
-        let query_range = esp_range.max(esp3d_range).max(tracer_range).max(8.0);
+        let nametags = on(host, "nametags");
+        let query_range = esp_range
+            .max(esp3d_range)
+            .max(tracer_range)
+            .max(if nametags { 256.0 } else { 8.0 });
         let flags = Self::esp_flags(host);
         let now = self.tick.load(Relaxed);
         let every = if on(host, "fpsboost") { 4.0 } else { 2.0 };
@@ -5036,6 +6950,8 @@ impl Mod {
                 }
             }
         }
+        // Release the shared snapshot before the HUD helpers below take it again.
+        drop(snapshot);
 
         // Watermark.
         if on(host, "watermark") {
@@ -5065,6 +6981,179 @@ impl Mod {
                 batch.fill([hx, oy - 0.75, len, 1.5], accent);
                 batch.fill([ox - 0.75, hy, 1.5, len], accent);
             }
+        }
+
+        // Hit Color: coloured screen-edge vignette when the local player is hurt.
+        self.draw_hitcolor_vignette(host, batch, w, h);
+        // Primed TNT fuse and end-crystal timers over the world.
+        self.draw_timers(host, batch, w, h, accent);
+        // Nametags: names, distances and health bars over entities through walls.
+        self.draw_nametags(host, batch, w, h, accent);
+    }
+
+    /// Coloured vignette around the screen edges for a local-player hit.
+    fn draw_hitcolor_vignette(
+        &self,
+        host: &dyn ClientHost,
+        batch: &mut dyn DrawContext,
+        w: f32,
+        h: f32,
+    ) {
+        let now = self.tick_now();
+        let fx = self
+            .hit_fx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|f| f.entity == 0)
+            .copied();
+        let Some(fx) = fx else { return };
+        let age = now.wrapping_sub(fx.started);
+        if age >= HIT_FX_TICKS {
+            return;
+        }
+        let t = (age as f32 / HIT_FX_TICKS as f32).clamp(0.0, 1.0);
+        let fade = 1.0 - t;
+        let (bottom, top, opacity) = hitcolor_palette(host, now, fx.seed);
+        let a = (opacity * fade * 0.95).clamp(0.0, 1.0);
+        let edge_col = visuals::argb(a, top);
+        let clear = 0x0000_0000u32;
+        let thick = (h * 0.11).clamp(22.0, 64.0);
+        // Solid bright frame.
+        batch.fill([0.0, 0.0, w, 3.0], edge_col);
+        batch.fill([0.0, h - 3.0, w, 3.0], edge_col);
+        batch.fill([0.0, 0.0, 3.0, h], edge_col);
+        batch.fill([w - 3.0, 0.0, 3.0, h], edge_col);
+        // Top and bottom fade into the centre.
+        batch.fill_gradient([0.0, 0.0, w, thick], edge_col, clear);
+        batch.fill_gradient([0.0, h - thick, w, thick], clear, edge_col);
+        // Left and right bands as slices fading toward the centre.
+        let slices = 5;
+        let bw = thick / slices as f32;
+        for k in 0..slices {
+            let f = (1.0 - k as f32 / slices as f32) * 0.6;
+            let col = visuals::argb((a * f).clamp(0.0, 1.0), visuals::mix_rgb(bottom, top, 0.5));
+            batch.fill([k as f32 * bw, 0.0, bw + 0.5, h], col);
+            batch.fill([w - (k as f32 + 1.0) * bw, 0.0, bw + 0.5, h], col);
+        }
+    }
+
+    /// TNT fuse and end-crystal timers projected above each tracked entity.
+    fn draw_timers(
+        &self,
+        host: &dyn ClientHost,
+        batch: &mut dyn DrawContext,
+        w: f32,
+        h: f32,
+        accent: u32,
+    ) {
+        if !on(host, "tnttimer") && !on(host, "crystaltimer") {
+            return;
+        }
+        let now = self.tick_now();
+        let timers: Vec<TrackedTimer> = self
+            .timer_entities
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        for timer in timers {
+            let age = now.wrapping_sub(timer.since);
+            let (label, color, fraction) = if timer.crystal {
+                let life = age.min(100);
+                (
+                    format!("{:.1}s", life as f32 / 20.0),
+                    accent_glow(0x9fdcff, 0xff),
+                    (1.0 - life as f32 / 100.0).clamp(0.0, 1.0),
+                )
+            } else {
+                let left = 80u32.saturating_sub(age);
+                let color = if left <= 20 {
+                    BAD
+                } else if left <= 45 {
+                    WARN
+                } else {
+                    accent
+                };
+                (
+                    format!("{:.1}s", left as f32 / 20.0),
+                    accent_glow(color, 0xff),
+                    left as f32 / 80.0,
+                )
+            };
+            let Some(p) = host.project([timer.pos[0], timer.pos[1] + 1.0, timer.pos[2]]) else {
+                continue;
+            };
+            let sx = (p[0] + 1.0) * 0.5 * w;
+            let sy = (1.0 - p[1]) * 0.5 * h;
+            if sx < -40.0 || sx > w + 40.0 || sy < -30.0 || sy > h + 30.0 {
+                continue;
+            }
+            let tw = batch.text_width(&label);
+            let rect = [sx - tw * 0.5 - 5.0, sy - 18.0, tw + 10.0, 13.0];
+            fill_round(batch, rect, 3.0, 0xaa000000);
+            batch.fill([rect[0] + 3.0, rect[1] + rect[3] - 1.5, (rect[2] - 6.0) * fraction, 1.5], color);
+            batch.text(&label, [sx - tw * 0.5, sy - 17.0], color, true);
+            let kind = if timer.crystal { "CRYSTAL" } else { "TNT" };
+            let kw = batch.text_width(kind) * 0.65;
+            scaled_text(batch, sx - kw * 0.5, sy - 28.0, kind, TXT2, 0.65);
+        }
+    }
+
+    /// Nametags: names with distance and a health bar, visible through walls.
+    fn draw_nametags(
+        &self,
+        host: &dyn ClientHost,
+        batch: &mut dyn DrawContext,
+        w: f32,
+        h: f32,
+        accent: u32,
+    ) {
+        if !on(host, "nametags") {
+            return;
+        }
+        let snapshot = self.esp_snapshot(host);
+        let Some(cache) = snapshot.as_ref() else { return };
+        let mut order: Vec<usize> = cache
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.dist <= 256.0)
+            .map(|(i, _)| i)
+            .collect();
+        order.sort_by(|a, b| cache.items[*b].dist.total_cmp(&cache.items[*a].dist));
+        let limit = if on(host, "fpsboost") { 16 } else { 32 };
+        let mut drawn = 0;
+        for i in order {
+            if drawn >= limit {
+                break;
+            }
+            let item = &cache.items[i];
+            let Some(p) = host.project([item.center[0], item.max_y + 0.35, item.center[2]]) else {
+                continue;
+            };
+            let sx = (p[0] + 1.0) * 0.5 * w;
+            let sy = (1.0 - p[1]) * 0.5 * h;
+            if sx < -70.0 || sx > w + 70.0 || sy < -30.0 || sy > h + 30.0 {
+                continue;
+            }
+            drawn += 1;
+            let hp_col = if item.hp > 0.6 {
+                GOOD
+            } else if item.hp > 0.3 {
+                WARN
+            } else {
+                BAD
+            };
+            let color = if item.player { accent_glow(accent, 0xff) } else { TXT };
+            let tw = batch.text_width(&item.label);
+            let bw = tw + 10.0;
+            let x = (sx - bw * 0.5).clamp(2.0, (w - bw - 2.0).max(2.0));
+            let y = (sy - 14.0).clamp(2.0, (h - 18.0).max(2.0));
+            fill_round(batch, [x, y, bw, 14.0], 3.0, 0xaa000000);
+            batch.fill([x + 2.0, y, 1.5, 14.0], if item.player { accent } else { hp_col });
+            batch.text(&item.label, [x + 5.0, y + 3.0], color, item.player);
+            batch.fill([x + 4.0, y + 15.0, bw - 8.0, 2.0], 0x99000000);
+            batch.fill([x + 4.0, y + 15.0, (bw - 8.0) * item.hp.clamp(0.0, 1.0), 2.0], hp_col);
         }
     }
 
@@ -5126,10 +7215,644 @@ impl Mod {
         if rendered { Flow::Cancel } else { Flow::Continue }
     }
 
+    /// Blue route line and the start-point beacon for Auto Mine.
+    fn draw_automine(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
+        let (home, route, returning) = {
+            let miner = self.mining.lock().unwrap_or_else(|p| p.into_inner());
+            (miner.home_point(), miner.route_points(), miner.returning())
+        };
+        let Some(player) = host.local_player() else { return };
+        let Some(position) = player.entity().position(host) else { return };
+        let (line, glow) = if returning {
+            (0xffffb454u32, 0x30ffb454u32)
+        } else {
+            (0xff3fa9ffu32, 0x443fa9ffu32)
+        };
+        let mut lines: Vec<WorldLine> = Vec::new();
+        let mut previous = [position[0], position[1] + 0.06, position[2]];
+        for (i, point) in route.iter().enumerate() {
+            if i >= 320 { break; }
+            let at = [point[0] as f64 + 0.5, point[1] as f64 + 0.06, point[2] as f64 + 0.5];
+            if logic::horizontal_distance(previous, at) > 48.0 {
+                previous = at;
+                continue;
+            }
+            lines.push(WorldLine::new(previous, at, glow, 5.0, WorldDepth::ThroughWalls));
+            lines.push(WorldLine::new(previous, at, line, 1.6, WorldDepth::ThroughWalls));
+            previous = at;
+        }
+        if let Some(home) = home {
+            let base = [home[0] as f64 + 0.5, home[1] as f64 + 0.02, home[2] as f64 + 0.5];
+            let pulse = (self.tick_now() % 40) as f64 / 40.0;
+            let top = [base[0], base[1] + 2.4 + pulse * 1.4, base[2]];
+            lines.push(WorldLine::new(base, top, 0x443fa9ff, 8.0, WorldDepth::ThroughWalls));
+            lines.push(WorldLine::new(base, top, 0xff62b8ff, 2.4, WorldDepth::ThroughWalls));
+            let radius = 0.55 + pulse * 0.3;
+            for i in 0..20 {
+                let a0 = i as f64 / 20.0 * std::f64::consts::TAU;
+                let a1 = (i + 1) as f64 / 20.0 * std::f64::consts::TAU;
+                lines.push(WorldLine::new(
+                    [base[0] + a0.cos() * radius, base[1] + 0.03, base[2] + a0.sin() * radius],
+                    [base[0] + a1.cos() * radius, base[1] + 0.03, base[2] + a1.sin() * radius],
+                    0xff62b8ff, 1.6, WorldDepth::ThroughWalls,
+                ));
+            }
+            // Small diamond over the beam.
+            let t = [base[0], base[1] + 3.15, base[2]];
+            let d = 0.22;
+            for (a, b) in [
+                ([t[0], t[1] - d, t[2]], [t[0] + d, t[1], t[2]]),
+                ([t[0] + d, t[1], t[2]], [t[0], t[1] + d, t[2]]),
+                ([t[0], t[1] + d, t[2]], [t[0] - d, t[1], t[2]]),
+                ([t[0] - d, t[1], t[2]], [t[0], t[1] - d, t[2]]),
+            ] {
+                lines.push(WorldLine::new(a, b, 0xff8fd0ff, 2.0, WorldDepth::ThroughWalls));
+            }
+        }
+        let _ = draw.lines(&lines);
+    }
+
+    // ---- Winter title screen and offline accounts -------------------------
+
+    fn load_account(&self, host: &dyn ClientHost) {
+        if self.acct_loaded.swap(true, Relaxed) {
+            return;
+        }
+        let mut name = String::new();
+        let mut skin = 0u32;
+        if let Ok(path) = ConfigPath::new("account.json")
+            && let Ok(bytes) = host.data_files().read(&path)
+            && let Ok(text) = String::from_utf8(bytes)
+            && let Some((n, s)) = parse_account(&text)
+        {
+            name = n;
+            skin = s;
+        }
+        if !nickname::valid_offline_name(&name) {
+            name = "Steve".to_owned();
+        }
+        if skin == 0 {
+            skin = skin_from_name(&name);
+        }
+        *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name;
+        self.acct_skin.store(skin, Relaxed);
+    }
+
+    fn set_acct_msg(&self, text: &str, good: bool) {
+        *self.acct_msg.lock().unwrap_or_else(|p| p.into_inner()) = text.to_owned();
+        self.acct_msg_good.store(good, Relaxed);
+    }
+
+    fn open_accounts(&self, host: &dyn ClientHost) {
+        self.load_account(host);
+        self.acct_open.store(true, Relaxed);
+        self.acct_focus.store(true, Relaxed);
+        self.set_acct_msg("", true);
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    fn close_accounts(&self, host: &dyn ClientHost) {
+        self.acct_open.store(false, Relaxed);
+        self.acct_focus.store(false, Relaxed);
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    fn new_skin(&self, host: &dyn ClientHost) {
+        let old = self.acct_skin.load(Relaxed);
+        let mut seed = xorshift64(time_seed() ^ 0x9e37_79b9 ^ (old as u64).wrapping_mul(0x1000_0001)) as u32 | 1;
+        if seed == old {
+            seed = seed.wrapping_add(2);
+        }
+        self.acct_skin.store(seed, Relaxed);
+        self.set_acct_msg("Новый скин готов — нажмите «Сохранить».", true);
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    fn random_account_action(&self, host: &dyn ClientHost) {
+        let (name, skin) = random_account();
+        *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name;
+        self.acct_skin.store(skin, Relaxed);
+        self.acct_focus.store(true, Relaxed);
+        self.set_acct_msg("Случайный ник и скин готовы — нажмите «Сохранить».", true);
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    fn save_account(&self, host: &dyn ClientHost) {
+        let name = self
+            .acct_input
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .trim()
+            .to_owned();
+        if !nickname::valid_offline_name(&name) {
+            self.set_acct_msg("Ник: 1–16 символов, латиница, цифры и _", false);
+            play_ui(host, "minecraft:ui.button.click");
+            return;
+        }
+        if self.acct_skin.load(Relaxed) == 0 {
+            self.acct_skin.store(skin_from_name(&name), Relaxed);
+        }
+        let skin = self.acct_skin.load(Relaxed);
+        let json = account_json(&name, skin);
+        let result = ConfigPath::new("account.json")
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|path| {
+                host.data_files()
+                    .write(&path, json.as_bytes())
+                    .map_err(|e| format!("{e:?}"))
+            });
+        match result {
+            Ok(()) => {
+                *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name.clone();
+                self.set_acct_msg(
+                    &format!("Сохранено! Ник {name} применится при следующем запуске через лаунчер."),
+                    true,
+                );
+            }
+            Err(err) => self.set_acct_msg(&format!("Не удалось сохранить: {err}"), false),
+        }
+        play_ui(host, "minecraft:ui.button.click");
+    }
+
+    fn acct_key(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+        let first = !event.repeat;
+        match event.key {
+            "key.keyboard.escape" => {
+                if !self.acct_focus.swap(false, Relaxed) {
+                    self.close_accounts(host);
+                }
+            }
+            "key.keyboard.enter" if first => self.save_account(host),
+            "key.keyboard.tab" if first => {
+                let focused = !self.acct_focus.load(Relaxed);
+                self.acct_focus.store(focused, Relaxed);
+            }
+            "key.keyboard.backspace" => {
+                if self.acct_focus.load(Relaxed) {
+                    self.acct_input
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .pop();
+                    self.acct_msg
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .clear();
+                }
+            }
+            _ => {}
+        }
+        Flow::Cancel
+    }
+
+    fn title_mouse(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        self.load_account(host);
+        let m = event.screen.mouse;
+        let w = event.screen.rect[2];
+        let h = event.screen.rect[3];
+        if self.acct_open.load(Relaxed) {
+            if event.button != 0 {
+                return Flow::Cancel;
+            }
+            let l = acct_layout(w, h);
+            if point_in(l.close, m) || point_in(l.cancel_btn, m) {
+                self.close_accounts(host);
+                return Flow::Cancel;
+            }
+            if !point_in(l.panel, m) {
+                self.close_accounts(host);
+                return Flow::Cancel;
+            }
+            if point_in(l.input, m) {
+                self.acct_focus.store(true, Relaxed);
+                return Flow::Cancel;
+            }
+            self.acct_focus.store(false, Relaxed);
+            if point_in(l.skin_btn, m) {
+                self.new_skin(host);
+            } else if point_in(l.random_btn, m) {
+                self.random_account_action(host);
+            } else if point_in(l.save_btn, m) {
+                self.save_account(host);
+            }
+            return Flow::Cancel;
+        }
+        if event.button != 0 {
+            return Flow::Continue;
+        }
+        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let zones = title_zones(w, h, chip_width(&nick));
+        if point_in(zones.chip, m) || point_in(zones.accounts, m) {
+            self.open_accounts(host);
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    fn draw_winter_scene(&self, batch: &mut dyn DrawContext, w: f32, h: f32, accent: u32, t: f32) {
+        // Night sky.
+        batch.fill_gradient([0.0, 0.0, w, h * 0.56], 0xff050916, 0xff132b4d);
+        batch.fill_gradient([0.0, h * 0.56, w, h * 0.44], 0xff132b4d, 0xff33587f);
+
+        // Aurora ribbons.
+        let ribbons = [
+            with_alpha(accent, 0x2c),
+            with_alpha(0x5ad8ff, 0x26),
+            with_alpha(0x9a7dff, 0x20),
+        ];
+        for (i, c) in ribbons.iter().enumerate() {
+            let sway = (t * 0.22 + i as f32 * 2.1).sin() * w * 0.035;
+            let bx = w * (0.06 + i as f32 * 0.27) + sway;
+            let bw = w * 0.18;
+            let base = *c & 0x00ff_ffff;
+            // Soft-edged ribbon made of narrow vertical strips that fade at
+            // the sides.
+            let strips: [f32; 7] = [0.10, 0.34, 0.66, 1.0, 0.66, 0.34, 0.10];
+            let sw = bw / strips.len() as f32;
+            for (j, weight) in strips.iter().enumerate() {
+                let sx = bx + j as f32 * sw;
+                let a = (((*c >> 24) as f32) * weight) as u32;
+                batch.fill_gradient(
+                    [sx, h * 0.03, sw + 0.6, h * 0.44],
+                    (a << 24) | base,
+                    base,
+                );
+            }
+        }
+
+        // Stars.
+        for i in 0..46u32 {
+            let a = hash32(i.wrapping_mul(0x9e37_79b1) ^ 0x51f0_a3c7);
+            let b = hash32(i.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f);
+            let sx = (a % 1000) as f32 / 1000.0 * w;
+            let sy = (b % 1000) as f32 / 1000.0 * h * 0.5;
+            let tw = 0.55 + 0.45 * (t * (1.1 + (i % 5) as f32 * 0.35) + (a % 17) as f32 * 0.37).sin();
+            let alpha = (tw * 215.0) as u32;
+            let size = if i % 7 == 0 { 2.0 } else { 1.0 };
+            batch.fill([sx.floor(), sy.floor(), size, size], with_alpha(0xffdbe9ff, alpha));
+        }
+
+        // Moon with a soft halo.
+        let md = (h * 0.115).clamp(18.0, 46.0);
+        let mx = (w * 0.82 - md * 0.5).round();
+        let my = (h * 0.13).round();
+        fill_round(batch, [mx - md * 0.7, my - md * 0.7, md * 2.4, md * 2.4], md * 1.2, 0x0abfe0ff);
+        fill_round(batch, [mx - md * 0.35, my - md * 0.35, md * 1.7, md * 1.7], md * 0.85, 0x14cfe9ff);
+        fill_round(batch, [mx, my, md, md], md * 0.5, 0xffedf5ff);
+        fill_round(batch, [mx + md * 0.20, my + md * 0.24, md * 0.24, md * 0.24], md * 0.12, 0x38c6d6ea);
+        fill_round(batch, [mx + md * 0.55, my + md * 0.50, md * 0.15, md * 0.15], md * 0.075, 0x30c6d6ea);
+
+        // Distant mountain ranges.
+        let ground = h * 0.72;
+        let far = [
+            (-0.04, 0.56, 0.22), (0.14, 0.48, 0.18), (0.30, 0.58, 0.20), (0.50, 0.50, 0.24),
+            (0.70, 0.57, 0.18), (0.86, 0.47, 0.22), (1.04, 0.55, 0.18),
+        ];
+        for (xf, pf, hwf) in far {
+            let px = w * xf;
+            let py = h * pf;
+            let hw = w * hwf;
+            batch.quad([[px - hw, ground], [px - 0.7, py], [px + 0.7, py], [px + hw, ground]], 0xff2a4869);
+            let sy = py + (ground - py) * 0.26;
+            let sw = hw * 0.30;
+            batch.quad([[px - sw, sy], [px - 0.4, py], [px + 0.4, py], [px + sw, sy]], 0x99d7e7fa);
+        }
+        let near = [
+            (-0.02, 0.66, 0.20), (0.20, 0.62, 0.17), (0.42, 0.68, 0.16),
+            (0.62, 0.63, 0.20), (0.84, 0.67, 0.18), (1.02, 0.64, 0.16),
+        ];
+        for (xf, pf, hwf) in near {
+            let px = w * xf;
+            let py = h * pf;
+            let hw = w * hwf;
+            batch.quad([[px - hw, ground], [px - 0.6, py], [px + 0.6, py], [px + hw, ground]], 0xff1b3552);
+            let sy = py + (ground - py) * 0.24;
+            let sw = hw * 0.28;
+            batch.quad([[px - sw, sy], [px - 0.4, py], [px + 0.4, py], [px + sw, sy]], 0x88e2eefb);
+        }
+
+        // Snow ground and drifts.
+        batch.fill_gradient([0.0, ground, w, h - ground], 0xffc4d8ec, 0xfff4f9ff);
+        fill_round(batch, [-w * 0.20, ground - h * 0.02, w * 0.64, h * 0.17], h * 0.085, 0xffdde9f6);
+        fill_round(batch, [w * 0.58, ground - h * 0.015, w * 0.62, h * 0.16], h * 0.08, 0xffe8f2fc);
+        fill_round(batch, [w * 0.24, ground + h * 0.045, w * 0.52, h * 0.13], h * 0.065, 0xfff0f7fe);
+        fill_round(batch, [-w * 0.10, ground + h * 0.11, w * 0.55, h * 0.14], h * 0.07, 0xfff7fbff);
+        fill_round(batch, [w * 0.60, ground + h * 0.105, w * 0.55, h * 0.14], h * 0.07, 0xfff7fbff);
+
+        // Snowy pines at the edges, clear of the menu buttons.
+        let cx = (w * 0.5).floor();
+        let trees = [
+            (0.07, 0.24, ground + h * 0.018),
+            (0.15, 0.17, ground - h * 0.004),
+            (0.22, 0.28, ground + h * 0.040),
+            (0.78, 0.27, ground + h * 0.042),
+            (0.85, 0.19, ground + h * 0.002),
+            (0.93, 0.25, ground + h * 0.020),
+        ];
+        for (xf, hf, by) in trees {
+            let x = w * xf;
+            let th = h * hf;
+            let half = th * 0.36;
+            if x + half > cx - 108.0 && x - half < cx + 108.0 {
+                continue;
+            }
+            draw_pine(batch, x, by, th);
+        }
+    }
+
+    fn draw_title_screen(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext, mouse: [f32; 2], partial: f32) {
+        self.load_account(host);
+        let [w, h] = batch.size();
+        let accent = acc(host);
+        let t = (self.tick.load(Relaxed) as f32 + partial.clamp(0.0, 1.0)) * 0.05;
+        self.draw_winter_scene(batch, w, h, accent, t);
+
+        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let z = title_zones(w, h, chip_width(&nick));
+        let hover = |r: [f32; 4]| point_in(r, mouse);
+
+        // Logo.
+        let k = if w >= 420.0 { 3.4 } else { 2.8 };
+        let spacing = 3.5;
+        let letters = ["C", "H", "A", "P", "E", "Z"];
+        let widths: Vec<f32> = letters.iter().map(|ch| batch.text_width(ch) * k).collect();
+        let total: f32 = widths.iter().sum::<f32>() + spacing * (letters.len() - 1) as f32;
+        let ly = (z.single[1] - 64.0).max(12.0).round();
+        let mut lx = ((w - total) * 0.5).round();
+        for (i, ch) in letters.iter().enumerate() {
+            scaled_text(batch, lx + 1.5, ly + 1.5, ch, 0x9904_0a14, k);
+            let color = if i == 5 { accent } else { 0xfff4f8ff };
+            scaled_text(batch, lx, ly, ch, color, k);
+            lx += widths[i] + spacing;
+        }
+        let underline_y = ly + 9.0 * k + 5.0;
+        let line_w = (total * 0.46).min(w * 0.4).max(40.0);
+        fill_round(batch, [(w - line_w) * 0.5, underline_y, line_w, 1.5], 0.75, with_alpha(accent, 0xd8));
+        fill_round(batch, [(w - line_w * 0.5) * 0.5, underline_y - 1.0, line_w * 0.5, 1.0], 0.5, with_alpha(accent, 0x40));
+        let sub = "AURORA CLIENT";
+        let sw = tracked_w(batch, sub, 1.3);
+        tracked(batch, ((w - sw) * 0.5).round(), underline_y + 5.0, sub, with_alpha(accent, 0xe0), 1.3);
+
+        // Glass buttons over the vanilla title hitboxes.
+        title_button(batch, z.single, "Одиночная игра", hover(z.single), accent, 1);
+        title_button(batch, z.multi, "Сетевая игра", hover(z.multi), accent, 0);
+        title_button(batch, z.realms, "Realms", hover(z.realms), accent, 0);
+        let icons = [("M", "Моды"), ("F", "Друзья"), ("RU", "Язык"), ("Д", "Доступность")];
+        for (i, (glyph, tip)) in icons.iter().enumerate() {
+            let r = z.icons[i];
+            let hov = hover(r);
+            title_button(batch, r, glyph, hov, accent, 0);
+            if hov {
+                title_tooltip(batch, r, tip, w);
+            }
+        }
+        title_button(batch, z.options, "Настройки…", hover(z.options), accent, 0);
+        title_button(batch, z.quit, "Выйти из игры", hover(z.quit), accent, 0);
+        title_button(batch, z.accounts, "Менеджер аккаунтов", hover(z.accounts), accent, 2);
+
+        // Account chip, top right.
+        let chip = z.chip;
+        let chip_hover = hover(chip) && !self.acct_open.load(Relaxed);
+        fill_round(batch, [chip[0], chip[1] + 1.5, chip[2], chip[3]], 6.0, 0x3304_0a14);
+        fill_round(batch, chip, 6.0, if chip_hover { 0xe6223448 } else { 0xcc101a2a });
+        round_outline(batch, chip, 6.0, if chip_hover { with_alpha(accent, 0xcc) } else { 0x38ffffff });
+        let pixels = skin_pixels(self.acct_skin.load(Relaxed).max(1));
+        let cell = 1.5;
+        let sx = chip[0] + 5.0;
+        let sy = chip[1] + 3.0;
+        for (r, row) in pixels.iter().enumerate() {
+            for (c, color) in row.iter().enumerate() {
+                batch.fill([sx + c as f32 * cell, sy + r as f32 * cell, cell, cell], *color);
+            }
+        }
+        batch.text(
+            &nick,
+            [chip[0] + 24.0, (chip[1] + (chip[3] - 9.0) * 0.5).round()],
+            0xfff2f7ff,
+            false,
+        );
+
+        // Falling snow in front of the scene.
+        draw_snow(batch, w, h, t);
+
+        // Footer.
+        tracked(batch, 8.0, h - 13.0, "CHAPEZ CLIENT · WINTER", 0x66ffffff, 0.6);
+        let ver = "HORIZON 26.3";
+        let vw = tracked_w(batch, ver, 0.6);
+        tracked(batch, w - vw - 8.0, h - 13.0, ver, 0x66ffffff, 0.6);
+
+        if self.acct_open.load(Relaxed) {
+            self.draw_accounts_panel(host, batch, mouse, w, h, accent);
+        }
+    }
+
+    fn draw_accounts_panel(
+        &self,
+        _host: &dyn ClientHost,
+        batch: &mut dyn DrawContext,
+        mouse: [f32; 2],
+        w: f32,
+        h: f32,
+        accent: u32,
+    ) {
+        batch.fill([0.0, 0.0, w, h], 0xa6040a14);
+        let l = acct_layout(w, h);
+        let hover = |r: [f32; 4]| point_in(r, mouse);
+        let [px, py, pw, ph] = l.panel;
+
+        // Glass panel.
+        fill_round(batch, [px - 4.0, py + 6.0, pw + 8.0, ph], 15.0, 0x3304_0a14);
+        fill_round(batch, [px - 1.0, py - 1.0, pw + 2.0, ph + 2.0], 11.0, with_alpha(accent, 0x2e));
+        fill_round(batch, l.panel, 10.0, 0xe60c1524);
+        fill_round(batch, [px + 1.0, py + 1.0, pw - 2.0, ph * 0.42], 9.0, 0x0effffff);
+        round_outline(batch, l.panel, 10.0, with_alpha(accent, 0x96));
+        batch.fill([px + 14.0, py + 1.0, pw - 28.0, 1.0], 0x40ffffff);
+
+        // Header.
+        tracked(batch, px + 14.0, py + 12.0, "МЕНЕДЖЕР АККАУНТОВ", 0xfff4f8ff, 0.4);
+        let close_hover = hover(l.close);
+        if close_hover {
+            fill_round(
+                batch,
+                [l.close[0] - 2.0, l.close[1] - 2.0, l.close[2] + 4.0, l.close[3] + 4.0],
+                4.0,
+                0x33ffffff,
+            );
+        }
+        let xw = batch.text_width("x");
+        batch.text(
+            "x",
+            [
+                l.close[0] + (l.close[2] - xw) * 0.5,
+                l.close[1] + (l.close[3] - 9.0) * 0.5,
+            ],
+            if close_hover { 0xffffffff } else { 0x99ffffff },
+            false,
+        );
+        batch.fill([px + 14.0, py + 27.0, pw - 28.0, 1.0], 0x1cffffff);
+
+        // Skin preview.
+        let pv = l.preview;
+        fill_round(batch, pv, 6.0, 0xb3060b13);
+        round_outline(batch, pv, 6.0, 0x30ffffff);
+        let seed = self.acct_skin.load(Relaxed).max(1);
+        let pixels = skin_pixels(seed);
+        let cell = 5.0;
+        for (r, row) in pixels.iter().enumerate() {
+            for (c, color) in row.iter().enumerate() {
+                batch.fill(
+                    [l.skin[0] + c as f32 * cell, l.skin[1] + r as f32 * cell, cell, cell],
+                    *color,
+                );
+            }
+        }
+        batch.fill([pv[0] + 2.0, pv[1] + 2.0, pv[2] - 4.0, 1.0], 0x33ffffff);
+        title_button(batch, l.skin_btn, "Новый скин", hover(l.skin_btn), accent, 0);
+
+        // Nick field.
+        let focused = self.acct_focus.load(Relaxed);
+        let input_rect = l.input;
+        let input_hover = hover(input_rect);
+        fill_round(batch, input_rect, 5.0, 0xcc070c15);
+        round_outline(
+            batch,
+            input_rect,
+            5.0,
+            if focused {
+                with_alpha(accent, 0xe6)
+            } else if input_hover {
+                0x66ffffff
+            } else {
+                0x33ffffff
+            },
+        );
+        if focused {
+            round_outline(
+                batch,
+                [input_rect[0] - 1.0, input_rect[1] - 1.0, input_rect[2] + 2.0, input_rect[3] + 2.0],
+                6.0,
+                with_alpha(accent, 0x3c),
+            );
+        }
+        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let text_y = (input_rect[1] + (input_rect[3] - 9.0) * 0.5).round();
+        if nick.is_empty() {
+            batch.text("Введите ник", [input_rect[0] + 6.0, text_y], 0x66ffffff, false);
+        } else {
+            batch.text(&nick, [input_rect[0] + 6.0, text_y], 0xfff4f8ff, false);
+        }
+        if focused && (self.tick.load(Relaxed) / 10) % 2 == 0 {
+            let nw = batch.text_width(&nick);
+            batch.fill(
+                [input_rect[0] + 7.0 + nw, input_rect[1] + 5.0, 1.0, 10.0],
+                with_alpha(accent, 0xf0),
+            );
+        }
+        batch.text("A-Z, a-z, 0-9 и _", [input_rect[0] + 1.0, input_rect[1] + 24.0], 0x7affffff, false);
+
+        title_button(batch, l.random_btn, "Случайный ник", hover(l.random_btn), accent, 0);
+        accent_button(batch, l.save_btn, "Сохранить", hover(l.save_btn), accent);
+        title_button(batch, l.cancel_btn, "Закрыть", hover(l.cancel_btn), accent, 0);
+
+        // Message / hint.
+        let msg = self.acct_msg.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if msg.is_empty() {
+            wrapped_text(
+                batch,
+                "Лаунчер подхватит сохранённый ник при следующем запуске.",
+                [px + 14.0, py + 136.0],
+                pw - 28.0,
+                0x66ffffff,
+                2,
+            );
+        } else {
+            let color = if self.acct_msg_good.load(Relaxed) { GOOD } else { BAD };
+            wrapped_text(batch, &msg, [px + 14.0, py + 136.0], pw - 28.0, color, 3);
+        }
+    }
+
+    fn draw_glass_block(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext, accent: u32) {
+        if !on(host, "glassblock") {
+            return;
+        }
+        let Some(mod_api::CrosshairTarget::Block { pos, .. }) = host.crosshair_target() else {
+            return;
+        };
+        let base = match host.setting_choice("glass_color").unwrap_or(0) {
+            1 => 0xfff2f7ff,
+            2 => 0xff8fd8ff,
+            3 => 0xffb79cff,
+            _ => accent,
+        };
+        let rgb = base & 0x00ff_ffff;
+        let ticks = self.tick.load(Relaxed) as f32;
+        let pulse = 0.86 + 0.14 * (ticks * 0.18).sin();
+        let fill_alpha = (f64_of(host, "glass_alpha", 16.0).clamp(4.0, 40.0) * 2.55 * pulse as f64).round() as u32;
+        let edge_width = f64_of(host, "glass_width", 2.0).clamp(1.0, 5.0) as f32;
+        let depth = if on(host, "glass_through") { WorldDepth::ThroughWalls } else { WorldDepth::Tested };
+        let g = 0.006;
+        let (x, y, z) = (pos.x as f64, pos.y as f64, pos.z as f64);
+        let (x0, y0, z0) = (x - g, y - g, z - g);
+        let (x1, y1, z1) = (x + 1.0 + g, y + 1.0 + g, z + 1.0 + g);
+        let corners = [
+            [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+            [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ];
+        const FACES: [[usize; 4]; 6] = [
+            [0, 1, 2, 3], [7, 4, 5, 6], [4, 0, 1, 5], [7, 3, 2, 6], [4, 0, 3, 7], [5, 1, 2, 6],
+        ];
+        let mut quads: Vec<WorldQuad> = Vec::with_capacity(9);
+        for (i, face) in FACES.iter().enumerate() {
+            let a = if i == 1 {
+                fill_alpha
+            } else {
+                (fill_alpha as f32 * 0.72) as u32
+            };
+            quads.push(WorldQuad::new(face.map(|k| corners[k]), (a.min(255) << 24) | rgb, depth));
+        }
+        if on(host, "glass_shimmer") {
+            let phase = (ticks / 46.0).fract() as f64;
+            let band = 0.16f64;
+            let u = -band + phase * (1.0 + band * 2.0);
+            let xa = (x0 + u).max(x0);
+            let xb = (x0 + u + band).min(x1);
+            if xb > xa {
+                let sh_alpha = ((fill_alpha as f32) * 2.0).clamp(28.0, 116.0) as u32;
+                let sh = (sh_alpha << 24) | mix_rgb(rgb, 0xffffff, 0.72);
+                // Top face band, keeping the face winding.
+                quads.push(WorldQuad::new(
+                    [[xa, y1, z1], [xa, y1, z0], [xb, y1, z0], [xb, y1, z1]],
+                    sh,
+                    depth,
+                ));
+                // Front (+z) face band.
+                quads.push(WorldQuad::new(
+                    [[xb, y1, z1], [xa, y1, z1], [xa, y0, z1], [xb, y0, z1]],
+                    sh,
+                    depth,
+                ));
+            }
+        }
+        let _ = draw.quads(&quads);
+        if on(host, "glass_edges") {
+            const EDGES: [(usize, usize); 12] = [
+                (0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7),
+            ];
+            let glow = (((pulse * 120.0) as u32) << 24) | mix_rgb(rgb, 0xffffff, 0.25);
+            let core = 0xf0u32 << 24 | mix_rgb(rgb, 0xffffff, 0.45);
+            let mut lines = Vec::with_capacity(24);
+            for (a, b) in EDGES {
+                lines.push(WorldLine::new(corners[a], corners[b], glow, edge_width + 2.5, depth));
+                lines.push(WorldLine::new(corners[a], corners[b], core, edge_width, depth));
+            }
+            let _ = draw.lines(&lines);
+        }
+    }
+
     fn draw_world(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
         self.draw_cosmetics(host, draw);
         self.draw_storage(host, draw);
         if on(host, "arrowdirection") { self.draw_arrows(host, draw); }
+        if on(host, "automine") { self.draw_automine(host, draw); }
         let accent = acc(host);
         let now = self.tick_now();
 
@@ -5159,6 +7882,12 @@ impl Mod {
             }
             let _ = draw.lines(&ring);
         }
+
+        // Custom visuals that do not depend on the ESP modules.
+        self.draw_hit_and_kill_fx(host, draw, accent, now);
+        if on(host, "breadcrumbs") { self.draw_breadcrumbs(host, draw, accent); }
+        if on(host, "pearlprediction") { self.draw_pearl_prediction(host, draw, accent); }
+        if on(host, "chams") { self.draw_chams(host, draw, accent); }
 
         let esp3d = on(host, "esp3d");
         let tracers = on(host, "tracers");
@@ -5224,6 +7953,12 @@ impl Mod {
             }
         }
 
+        // Glass block: translucent faces, glowing edges and a moving shine on
+        // the block under the crosshair.
+        if on(host, "glassblock") {
+            self.draw_glass_block(host, draw, accent);
+        }
+
         if !esp3d && !tracers {
             return;
         }
@@ -5266,7 +8001,563 @@ impl Mod {
         }
     }
 
-    fn draw_menu(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext, mouse: [f32; 2]) {
+    /// Hit Color boxes, Kill Effects geometry and Kill FX bodies, all drawn in
+    /// world space before the ESP early-out so they work on their own.
+    fn draw_hit_and_kill_fx(
+        &self,
+        host: &dyn ClientHost,
+        draw: &mut dyn WorldDrawContext,
+        accent: u32,
+        now: u32,
+    ) {
+        let local = LOCAL_ID.load(Relaxed);
+        let yaw = host.camera().map(|camera| camera.yaw).unwrap_or(0.0);
+        let tau = std::f64::consts::TAU;
+
+        // ---- Hit Color: an entity-sized gradient box that fades out. ----
+        let hits: Vec<HitFx> = self.hit_fx.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if !hits.is_empty() {
+            let mut quads: Vec<WorldQuad> = Vec::new();
+            let mut lines: Vec<WorldLine> = Vec::new();
+            for fx in hits {
+                let age = now.wrapping_sub(fx.started);
+                if age >= HIT_FX_TICKS || fx.entity == local || fx.entity == 0 {
+                    continue;
+                }
+                let t = (age as f32 / HIT_FX_TICKS as f32).clamp(0.0, 1.0);
+                let fade = 1.0 - t;
+                let (bottom, top, opacity) = hitcolor_palette(host, now, fx.seed);
+                let grow = (0.04 + 0.06 * (t * std::f32::consts::PI).sin()) as f64;
+                let cx = (fx.min[0] + fx.max[0]) * 0.5;
+                let cy = (fx.min[1] + fx.max[1]) * 0.5;
+                let cz = (fx.min[2] + fx.max[2]) * 0.5;
+                let hx = (fx.max[0] - fx.min[0]) * 0.5 * (1.0 + grow);
+                let hy = (fx.max[1] - fx.min[1]) * 0.5 * (1.0 + grow);
+                let hz = (fx.max[2] - fx.min[2]) * 0.5 * (1.0 + grow);
+                let min = [cx - hx, cy - hy, cz - hz];
+                let max = [cx + hx, cy + hy, cz + hz];
+                let alpha_top = (opacity * fade * 0.85).clamp(0.0, 1.0);
+                let alpha_bottom = (opacity * fade * 0.35).clamp(0.0, 1.0);
+                for (corners, color) in visuals::box_quads(
+                    min, max, top, bottom, alpha_top, alpha_bottom, 3, true,
+                ) {
+                    quads.push(WorldQuad::new(corners, color, WorldDepth::Tested));
+                }
+                let edge = visuals::argb(
+                    (fade * 0.95).clamp(0.0, 1.0),
+                    visuals::mix_rgb(top, [1.0, 1.0, 1.0], 0.25),
+                );
+                let c = [
+                    [min[0], min[1], min[2]],
+                    [max[0], min[1], min[2]],
+                    [max[0], min[1], max[2]],
+                    [min[0], min[1], max[2]],
+                    [min[0], max[1], min[2]],
+                    [max[0], max[1], min[2]],
+                    [max[0], max[1], max[2]],
+                    [min[0], max[1], max[2]],
+                ];
+                for (a, b) in BOX_EDGES {
+                    lines.push(WorldLine::new(c[a], c[b], edge, 2.2, WorldDepth::Tested));
+                }
+            }
+            if !quads.is_empty() {
+                let _ = draw.quads(&quads);
+            }
+            if !lines.is_empty() {
+                let _ = draw.lines(&lines);
+            }
+        }
+
+        // ---- Kill Effects: procedural geometry per style. ----
+        let events: Vec<KillEvent> = self.kill_events.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if !events.is_empty() {
+            let mut quads: Vec<WorldQuad> = Vec::new();
+            let mut lines: Vec<WorldLine> = Vec::new();
+            for event in events {
+                let style = usize::from(event.style).min(4);
+                let life = KILL_EVENT_TICKS[style];
+                let age = now.wrapping_sub(event.started);
+                if age >= life {
+                    continue;
+                }
+                let u = (age as f32 / life as f32).clamp(0.0, 1.0);
+                let fade = (1.0 - u).clamp(0.0, 1.0);
+                let at = event.at;
+                match style {
+                    // МОЛНИЯ: a jagged bolt from the sky, a fork and a ground ring.
+                    0 => {
+                        let flash = if age % 3 == 0 { 1.0 } else { 0.65 };
+                        let cool = visuals::mix_rgb(event.accent, [0.72, 0.88, 1.0], 0.6);
+                        let ground = [at[0], at[1] - 1.1, at[2]];
+                        let mut rng = visuals::Rng::new(event.seed ^ age.wrapping_mul(2_654_435_761));
+                        let from = [
+                            at[0] + rng.range(-1.2, 1.2),
+                            at[1] + 11.0,
+                            at[2] + rng.range(-1.2, 1.2),
+                        ];
+                        let path = visuals::lightning_path(
+                            from,
+                            ground,
+                            event.seed ^ age.wrapping_mul(40_503),
+                            12,
+                        );
+                        let main = visuals::argb((fade * flash).clamp(0.0, 1.0), [0.95, 0.98, 1.0]);
+                        let glow = visuals::argb((fade * flash * 0.45).clamp(0.0, 1.0), cool);
+                        for pair in path.windows(2) {
+                            lines.push(WorldLine::new(pair[0], pair[1], glow, 7.0, WorldDepth::Tested));
+                            lines.push(WorldLine::new(pair[0], pair[1], main, 2.6, WorldDepth::Tested));
+                        }
+                        let mid = path[path.len() / 2];
+                        let fork = [
+                            mid[0] + rng.range(-2.4, 2.4),
+                            ground[1],
+                            mid[2] + rng.range(-2.4, 2.4),
+                        ];
+                        let branch =
+                            visuals::lightning_path(mid, fork, event.seed ^ 0x9e37 ^ age, 6);
+                        let branch_col =
+                            visuals::argb((fade * flash * 0.8).clamp(0.0, 1.0), cool);
+                        for pair in branch.windows(2) {
+                            lines.push(WorldLine::new(pair[0], pair[1], branch_col, 1.8, WorldDepth::Tested));
+                        }
+                        let ring_col = visuals::argb((fade * 0.85).clamp(0.0, 1.0), cool);
+                        for (p0, p1) in visuals::circle(
+                            [ground[0], ground[1] + 0.03, ground[2]],
+                            0.5 + f64::from(u) * 2.6,
+                            0,
+                            28,
+                        ) {
+                            lines.push(WorldLine::new(p0, p1, ring_col, 2.4, WorldDepth::Tested));
+                        }
+                    }
+                    // ВЗРЫВ: expanding fireball billboards and shock rings.
+                    1 => {
+                        let hot = visuals::mix_rgb(event.accent, [1.0, 0.52, 0.12], 0.65);
+                        let core = visuals::mix_rgb(hot, [1.0, 0.95, 0.72], 0.6);
+                        let pulse = (u * std::f32::consts::PI).sin().max(0.15);
+                        let size = 0.8 + f64::from(u) * 4.2;
+                        let center = [at[0], at[1] + 0.2, at[2]];
+                        quads.push(WorldQuad::new(
+                            visuals::billboard(yaw, center, size, size),
+                            visuals::argb((fade * fade * 0.55).clamp(0.0, 1.0), hot),
+                            WorldDepth::Tested,
+                        ));
+                        quads.push(WorldQuad::new(
+                            visuals::billboard(yaw, center, size * 0.55, size * 0.55),
+                            visuals::argb((fade * fade * 0.8).clamp(0.0, 1.0), core),
+                            WorldDepth::Tested,
+                        ));
+                        let r = 0.5 + f64::from(u) * 3.2;
+                        for axis in [0usize, 1, 2] {
+                            let ring_col = visuals::argb(
+                                (fade * pulse * 0.8).clamp(0.0, 1.0),
+                                if axis == 0 { hot } else { core },
+                            );
+                            for (p0, p1) in visuals::circle(center, r, axis, 24) {
+                                lines.push(WorldLine::new(p0, p1, ring_col, 2.0, WorldDepth::Tested));
+                            }
+                        }
+                    }
+                    // САЛЮТ: a burst flash and eighteen travelling firework rays.
+                    2 => {
+                        let gold = visuals::mix_rgb(event.accent, [1.0, 0.86, 0.42], 0.55);
+                        let origin = [at[0], at[1] + 0.9, at[2]];
+                        if age < 5 {
+                            let t = age as f32 / 5.0;
+                            let s = 1.6 + f64::from(t) * 2.6;
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, origin, s, s),
+                                visuals::argb(
+                                    ((1.0 - t) * 0.75).clamp(0.0, 1.0),
+                                    visuals::mix_rgb(gold, [1.0, 1.0, 1.0], 0.5),
+                                ),
+                                WorldDepth::Tested,
+                            ));
+                        }
+                        let burst = 0.35 + f64::from(u) * 3.6;
+                        let lift = f64::from(u).powi(2) * 0.9;
+                        for i in 0..18usize {
+                            let theta = i as f64 * 2.399_963;
+                            let elev = -0.45 + ((i % 6) as f64 / 5.0) * 1.25;
+                            let dir = [elev.cos() * theta.cos(), elev.sin(), elev.cos() * theta.sin()];
+                            let tip = [
+                                origin[0] + dir[0] * burst,
+                                origin[1] + dir[1] * burst + lift,
+                                origin[2] + dir[2] * burst,
+                            ];
+                            let col = visuals::argb(
+                                (fade * 0.95).clamp(0.0, 1.0),
+                                if i % 2 == 0 { gold } else { event.accent },
+                            );
+                            let tail = 0.55;
+                            let start = [
+                                tip[0] - dir[0] * burst * tail,
+                                tip[1] - (dir[1] * burst + lift) * tail,
+                                tip[2] - dir[2] * burst * tail,
+                            ];
+                            lines.push(WorldLine::new(start, tip, col, 2.2, WorldDepth::Tested));
+                            let g = 0.09;
+                            lines.push(WorldLine::new(
+                                [tip[0] - g, tip[1], tip[2]],
+                                [tip[0] + g, tip[1], tip[2]],
+                                col, 2.6, WorldDepth::Tested,
+                            ));
+                            lines.push(WorldLine::new(
+                                [tip[0], tip[1] - g, tip[2]],
+                                [tip[0], tip[1] + g, tip[2]],
+                                col, 2.6, WorldDepth::Tested,
+                            ));
+                            lines.push(WorldLine::new(
+                                [tip[0], tip[1], tip[2] - g],
+                                [tip[0], tip[1], tip[2] + g],
+                                col, 2.6, WorldDepth::Tested,
+                            ));
+                        }
+                    }
+                    // ОБЛАКО: drifting billboard puffs over a soft ground ring.
+                    3 => {
+                        let soft = visuals::mix_rgb(event.accent, [0.9, 0.94, 1.0], 0.62);
+                        let age_f = f64::from(age);
+                        for i in 0..12usize {
+                            let angle = i as f64 * 2.399_963;
+                            let radius = 0.35 + (i % 4) as f64 * 0.24;
+                            let height = (i % 5) as f64 * 0.16;
+                            let drift = age_f * 0.045 * (0.6 + (i % 3) as f64 * 0.2);
+                            let center = [
+                                at[0] + angle.cos() * (radius + drift),
+                                at[1] + 0.1 + height + age_f * 0.035,
+                                at[2] + angle.sin() * (radius + drift),
+                            ];
+                            let size = 0.55 + (i % 3) as f64 * 0.2 + f64::from(u) * 0.5;
+                            let tone =
+                                visuals::mix_rgb(soft, [1.0, 1.0, 1.0], (i % 4) as f32 * 0.12);
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, center, size, size * 0.82),
+                                visuals::argb((fade * 0.42).clamp(0.0, 1.0), tone),
+                                WorldDepth::Tested,
+                            ));
+                        }
+                        let ring_col = visuals::argb((fade * 0.65).clamp(0.0, 1.0), soft);
+                        for (p0, p1) in visuals::circle(
+                            [at[0], at[1] - 0.9, at[2]],
+                            0.7 + f64::from(u) * 1.6,
+                            0,
+                            24,
+                        ) {
+                            lines.push(WorldLine::new(p0, p1, ring_col, 1.8, WorldDepth::Tested));
+                        }
+                    }
+                    // ПРЕДМЕТЫ: twenty tumbling shard billboards on ballistic arcs.
+                    _ => {
+                        let gold = visuals::mix_rgb(event.accent, [1.0, 0.84, 0.42], 0.5);
+                        let ground = at[1] - 0.9;
+                        let t = f64::from(age);
+                        for i in 0..20usize {
+                            let mut rng = visuals::Rng::new(
+                                event.seed
+                                    ^ (i as u32).wrapping_mul(0x9e37_79b9)
+                                    ^ 0x51ed_270b,
+                            );
+                            let angle = rng.range(0.0, tau);
+                            let speed = rng.range(0.55, 1.7);
+                            let up = rng.range(0.35, 0.72);
+                            let x = at[0] + angle.cos() * speed * t;
+                            let z = at[2] + angle.sin() * speed * t;
+                            let y = at[1] + 0.3 + up * t - 0.5 * 0.045 * t * t;
+                            if y < ground {
+                                continue;
+                            }
+                            let spin = t * 0.38 + i as f64 * 0.7;
+                            let width = (0.32 * spin.cos().abs()).max(0.05);
+                            let rgb = match i % 3 {
+                                0 => event.accent,
+                                1 => gold,
+                                _ => [0.95, 0.96, 1.0],
+                            };
+                            let spin_yaw = yaw + i as f32 * 23.0 + age as f32 * 16.0
+                                * if i % 2 == 0 { 1.0 } else { -1.0 };
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(spin_yaw, [x, y, z], width, 0.24),
+                                visuals::argb((fade * 0.95).clamp(0.0, 1.0), rgb),
+                                WorldDepth::Tested,
+                            ));
+                        }
+                    }
+                }
+            }
+            if !quads.is_empty() {
+                let _ = draw.quads(&quads);
+            }
+            if !lines.is_empty() {
+                let _ = draw.lines(&lines);
+            }
+        }
+
+        // ---- Kill FX: explosion flash, rings, then a growing ash heap. ----
+        let bodies: Vec<DyingBody> = self.dying.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if !bodies.is_empty() {
+            let mut quads: Vec<WorldQuad> = Vec::new();
+            let mut lines: Vec<WorldLine> = Vec::new();
+            let base = accent_rgb(host);
+            let hot = visuals::mix_rgb(base, [1.0, 0.56, 0.14], 0.6);
+            let core = visuals::mix_rgb(hot, [1.0, 0.96, 0.78], 0.65);
+            let ember = visuals::mix_rgb(base, [1.0, 0.58, 0.2], 0.4);
+            let smoke_tone = visuals::mix_rgb([0.5, 0.5, 0.55], base, 0.25);
+            let ash_top = [0.34, 0.33, 0.36];
+            let ash_bottom = [0.12, 0.11, 0.13];
+            for body in bodies {
+                let age = now.wrapping_sub(body.started);
+                if age >= DYING_FX_TICKS {
+                    continue;
+                }
+                let ground = body.min[1];
+                let center = [body.at[0], (body.min[1] + body.max[1]) * 0.5, body.at[2]];
+                if age < 16 {
+                    let t = age as f32 / 16.0;
+                    let fade = (1.0 - t).clamp(0.0, 1.0);
+                    let size = 1.1 + f64::from(t) * 4.6;
+                    quads.push(WorldQuad::new(
+                        visuals::billboard(yaw, center, size, size),
+                        visuals::argb((fade * fade * 0.5).clamp(0.0, 1.0), hot),
+                        WorldDepth::Tested,
+                    ));
+                    quads.push(WorldQuad::new(
+                        visuals::billboard(yaw, center, size * 0.5, size * 0.5),
+                        visuals::argb((fade * fade * 0.85).clamp(0.0, 1.0), core),
+                        WorldDepth::Tested,
+                    ));
+                    let r = 0.4 + f64::from(t) * 2.9;
+                    for axis in [0usize, 1] {
+                        let ring_col = visuals::argb(
+                            (fade * 0.85).clamp(0.0, 1.0),
+                            if axis == 0 { hot } else { core },
+                        );
+                        for (p0, p1) in visuals::circle(center, r, axis, 24) {
+                            lines.push(WorldLine::new(p0, p1, ring_col, 2.2, WorldDepth::Tested));
+                        }
+                    }
+                    let spoke = visuals::argb((fade * 0.7).clamp(0.0, 1.0), core);
+                    for i in 0..8u32 {
+                        let a = i as f64 / 8.0 * tau + f64::from(t) * 0.6;
+                        let inner = [
+                            center[0] + a.cos() * r * 0.55,
+                            ground + 0.05,
+                            center[2] + a.sin() * r * 0.55,
+                        ];
+                        let outer = [
+                            center[0] + a.cos() * r,
+                            ground + 0.05,
+                            center[2] + a.sin() * r,
+                        ];
+                        lines.push(WorldLine::new(inner, outer, spoke, 1.8, WorldDepth::Tested));
+                    }
+                } else {
+                    let u = ((age - 16) as f32 / (DYING_FX_TICKS - 16) as f32).clamp(0.0, 1.0);
+                    let grow = (1.0 - (1.0 - (u * 2.4).min(1.0)).powi(2)) as f64;
+                    let fade = if age > DYING_FX_TICKS - 10 {
+                        ((DYING_FX_TICKS - age) as f32 / 10.0).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    let scale = grow.min(1.0);
+                    let h = (0.62 * grow).max(0.04);
+                    let w = 0.44 * scale;
+                    let main_min = [body.at[0] - w, ground, body.at[2] - w * 0.85];
+                    let main_max = [body.at[0] + w, ground + h, body.at[2] + w * 0.85];
+                    for (corners, color) in visuals::box_quads(
+                        main_min, main_max, ash_top, ash_bottom,
+                        (fade * 0.92).clamp(0.0, 1.0), (fade * 0.8).clamp(0.0, 1.0), 2, false,
+                    ) {
+                        quads.push(WorldQuad::new(corners, color, WorldDepth::Tested));
+                    }
+                    for (side, mound) in [(-1.0f64, 0.72f64), (1.0, 0.6)] {
+                        let c = [body.at[0] + side * 0.38 * scale, ground, body.at[2] + side * 0.12];
+                        let sw = 0.3 * mound * scale;
+                        let sh = (h * mound * 0.8).max(0.03);
+                        let smin = [c[0] - sw, ground, c[2] - sw * 0.85];
+                        let smax = [c[0] + sw, ground + sh, c[2] + sw * 0.85];
+                        for (corners, color) in visuals::box_quads(
+                            smin, smax, ash_top, ash_bottom,
+                            (fade * 0.9).clamp(0.0, 1.0), (fade * 0.78).clamp(0.0, 1.0), 2, false,
+                        ) {
+                            quads.push(WorldQuad::new(corners, color, WorldDepth::Tested));
+                        }
+                    }
+                    for i in 0..4u32 {
+                        let a = i as f64 * 1.7 + body.seed as f64 * 0.01;
+                        let flick =
+                            0.6 + 0.4 * ((now.wrapping_add(i * 13) % 7) as f32 / 6.0);
+                        let ex = body.at[0] + a.cos() * w * 0.55;
+                        let ez = body.at[2] + a.sin() * w * 0.55;
+                        let ey = ground + h + 0.05 + ((now.wrapping_add(i * 5)) % 5) as f64 * 0.02;
+                        let size = 0.07 + (i % 2) as f64 * 0.03;
+                        quads.push(WorldQuad::new(
+                            visuals::billboard(yaw, [ex, ey, ez], size, size),
+                            visuals::argb((fade * flick * 0.95).clamp(0.0, 1.0), ember),
+                            WorldDepth::Tested,
+                        ));
+                    }
+                    let wisp = ((age - 16) % 14) as f32 / 14.0;
+                    for i in 0..3u32 {
+                        let wy = ground + h + 0.25 + f64::from(wisp + i as f32 * 0.33) * 1.2;
+                        let off = (i as f64 - 1.0) * 0.22;
+                        let size = 0.32 + f64::from(wisp + i as f32 * 0.3) * 0.4;
+                        quads.push(WorldQuad::new(
+                            visuals::billboard(
+                                yaw,
+                                [body.at[0] + off, wy, body.at[2] + off * 0.4],
+                                size, size * 0.85,
+                            ),
+                            visuals::argb(
+                                (fade * (1.0 - wisp) * 0.22).clamp(0.0, 1.0),
+                                smoke_tone,
+                            ),
+                            WorldDepth::Tested,
+                        ));
+                    }
+                }
+            }
+            if !quads.is_empty() {
+                let _ = draw.quads(&quads);
+            }
+            if !lines.is_empty() {
+                let _ = draw.lines(&lines);
+            }
+        }
+        let _ = accent;
+    }
+
+    /// Breadcrumbs: a soft line along the trail of the local player.
+    fn draw_breadcrumbs(&self, _host: &dyn ClientHost, draw: &mut dyn WorldDrawContext, accent: u32) {
+        let crumbs: Vec<[f64; 3]> = self.breadcrumbs.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if crumbs.len() < 2 {
+            return;
+        }
+        let mut lines = Vec::with_capacity(crumbs.len() * 2);
+        let glow = accent_glow(accent, 0x44);
+        let core = accent_glow(accent, 0xcc);
+        for pair in crumbs.windows(2) {
+            if logic::distance(pair[0], pair[1]) > 12.0 {
+                continue;
+            }
+            lines.push(WorldLine::new(pair[0], pair[1], glow, 4.0, WorldDepth::ThroughWalls));
+            lines.push(WorldLine::new(pair[0], pair[1], core, 1.8, WorldDepth::ThroughWalls));
+        }
+        if !lines.is_empty() {
+            let _ = draw.lines(&lines);
+        }
+    }
+
+    /// Ender pearl prediction: the trajectory arc and its landing ring while a
+    /// pearl is held in the main hand.
+    fn draw_pearl_prediction(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext, accent: u32) {
+        let Some(camera) = host.camera() else { return };
+        let holding = main_hand(host).is_some_and(|stack| {
+            stack.count() > 0
+                && stack_is(host, &stack, self.pearl_item.get(), "ender_pearl", "ender pearl", "pearl")
+        });
+        if !holding {
+            return;
+        }
+        let look = logic::look_vector(camera.yaw, camera.pitch);
+        let start = [
+            camera.position[0] + look[0] * 0.35,
+            camera.position[1] + look[1] * 0.35,
+            camera.position[2] + look[2] * 0.35,
+        ];
+        let velocity = [look[0] * 1.5, look[1] * 1.5, look[2] * 1.5];
+        let points = visuals::trajectory(start, velocity, 140);
+        if points.len() < 2 {
+            return;
+        }
+        let mut lines: Vec<WorldLine> = Vec::with_capacity(points.len() + 24);
+        let glow = accent_glow(accent, 0x44);
+        let core = accent_glow(accent, 0xd8);
+        let mut i = 0;
+        while i + 2 < points.len() {
+            let a = points[i];
+            let b = points[i + 2];
+            lines.push(WorldLine::new(a, b, glow, 4.0, WorldDepth::Tested));
+            lines.push(WorldLine::new(a, b, core, 1.8, WorldDepth::Tested));
+            i += 2;
+        }
+        let landing = points[points.len() - 1];
+        for (p0, p1) in visuals::circle([landing[0], landing[1] + 0.03, landing[2]], 0.4, 0, 18) {
+            lines.push(WorldLine::new(p0, p1, core, 2.2, WorldDepth::Tested));
+        }
+        let _ = draw.lines(&lines);
+    }
+
+    /// Chams: translucent boxes around living entities, drawn through walls.
+    fn draw_chams(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext, accent: u32) {
+        let Some(camera) = host.camera() else { return };
+        let Some(player) = host.local_player() else { return };
+        let Some(level) = player.level(host) else { return };
+        let eye = camera.position;
+        let range = 48.0;
+        let min = [eye[0] - range, eye[1] - range, eye[2] - range];
+        let max = [eye[0] + range, eye[1] + range, eye[2] + range];
+        let entities = level.entities_in(host, min, max).unwrap_or_default();
+        let local = LOCAL_ID.load(Relaxed);
+        let cap = if on(host, "fpsboost") { 24 } else { 48 };
+        let player_rgb = accent_rgb(host);
+        let mob_rgb = [1.0, 0.45, 0.62];
+        let mut quads: Vec<WorldQuad> = Vec::new();
+        let mut lines: Vec<WorldLine> = Vec::new();
+        let mut count = 0;
+        for e in entities {
+            if count >= cap {
+                break;
+            }
+            if e.id() == local || skip_kind(host, e) {
+                continue;
+            }
+            if host.living(e).is_none() {
+                continue;
+            }
+            let Some(aabb) = e.bounding_box(host) else { continue };
+            let b = Aabb::from_corners(aabb[0], aabb[1]);
+            if b.max[1] - b.min[1] < 0.1 {
+                continue;
+            }
+            let center = b.center();
+            let dist = logic::distance(eye, center);
+            if dist < 0.6 || dist > range {
+                continue;
+            }
+            let is_player = e
+                .kind(host)
+                .map(|kind| kind.id(host) == "minecraft:player")
+                .unwrap_or(false);
+            let rgb = if is_player { player_rgb } else { mob_rgb };
+            let bottom = visuals::mix_rgb(rgb, [0.0, 0.0, 0.0], 0.45);
+            let g = 0.02;
+            let lo = [b.min[0] - g, b.min[1] - g, b.min[2] - g];
+            let hi = [b.max[0] + g, b.max[1] + g, b.max[2] + g];
+            let edge = visuals::argb(0.7, visuals::mix_rgb(rgb, [1.0, 1.0, 1.0], 0.25));
+            let corners = [
+                [lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], lo[1], hi[2]], [lo[0], lo[1], hi[2]],
+                [lo[0], hi[1], lo[2]], [hi[0], hi[1], lo[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]],
+            ];
+            for (a, c) in BOX_EDGES {
+                lines.push(WorldLine::new(corners[a], corners[c], edge, 1.8, WorldDepth::ThroughWalls));
+            }
+            for (c, color) in visuals::box_quads(lo, hi, rgb, bottom, 0.30, 0.14, 1, true) {
+                quads.push(WorldQuad::new(c, color, WorldDepth::ThroughWalls));
+            }
+            count += 1;
+        }
+        let _ = accent;
+        if !quads.is_empty() {
+            let _ = draw.quads(&quads);
+        }
+        if !lines.is_empty() {
+            let _ = draw.lines(&lines);
+        }
+    }
+
+    fn draw_menu_legacy(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext, mouse: [f32; 2]) {
         let [w, h] = batch.size();
         self.scr_w.store(w.to_bits(), Relaxed);
         self.scr_h.store(h.to_bits(), Relaxed);
@@ -5471,6 +8762,911 @@ impl Mod {
             menu::text_fit(batch, "ALT закрыть / TAB раздел / Колёсико прокрутка", [l.x + PAD, fy], l.w - 2.0 * PAD, TXT2);
         }
         let _ = (accent, sel);
+    }
+}
+
+// ---- Multi-column ClickGUI: drawing and input ---------------------------
+
+impl Mod {
+    fn key_multi(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+        if event.key == "key.keyboard.escape" || event.key == "key.keyboard.left.alt" {
+            if self.search_focus.swap(false, Relaxed) {
+                return Flow::Cancel;
+            }
+            if self.settings_open.swap(false, Relaxed) {
+                return Flow::Cancel;
+            }
+            self.set_menu(false);
+            return Flow::Cancel;
+        }
+        if self.settings_open.load(Relaxed) {
+            return Flow::Cancel;
+        }
+        if self.search_focus.load(Relaxed) {
+            if event.key == "key.keyboard.backspace" {
+                let mut q = self.search.lock().unwrap_or_else(|p| p.into_inner());
+                let _ = q.pop();
+                return Flow::Cancel;
+            }
+            if event.key == "key.keyboard.enter" || event.key == "key.keyboard.tab" {
+                self.search_focus.store(false, Relaxed);
+                return Flow::Cancel;
+            }
+            if let Some(ch) = key_char(&event.key) {
+                let mut q = self.search.lock().unwrap_or_else(|p| p.into_inner());
+                if q.chars().count() < 24 {
+                    q.push(ch);
+                }
+                return Flow::Cancel;
+            }
+            return Flow::Cancel;
+        }
+
+        let cols = columns();
+        let col = (self.cat.load(Relaxed) as usize) % cols.len();
+        let list = cols[col];
+        let first = !event.repeat;
+        match event.key {
+            "key.keyboard.tab" if first => {
+                let dir = if event.modifiers & 1 != 0 {
+                    cols.len() - 1
+                } else {
+                    1
+                };
+                self.cat
+                    .store(((col + dir) % cols.len()) as u32, Relaxed);
+                self.sel.store(0, Relaxed);
+                Flow::Cancel
+            }
+            "key.keyboard.up" => {
+                let n = list.len() as i32;
+                let cur = self.sel.load(Relaxed) as i32;
+                self.sel
+                    .store((((cur - 1) % n + n) % n) as u32, Relaxed);
+                Flow::Cancel
+            }
+            "key.keyboard.down" => {
+                let n = list.len() as u32;
+                self.sel
+                    .store((self.sel.load(Relaxed) + 1) % n, Relaxed);
+                Flow::Cancel
+            }
+            "key.keyboard.enter" | "key.keyboard.space" if first => {
+                let def = &list[(self.sel.load(Relaxed) as usize) % list.len()];
+                self.toggle_module(host, def.key);
+                Flow::Cancel
+            }
+            _ => Flow::Continue,
+        }
+    }
+
+    fn mouse_press_multi(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if event.button > 1 {
+            return Flow::Cancel;
+        }
+        let w = f32::from_bits(self.scr_w.load(Relaxed));
+        let h = f32::from_bits(self.scr_h.load(Relaxed));
+        let g = grid(w, h);
+        let m = [
+            event.screen.mouse[0] / MENU_SCALE,
+            event.screen.mouse[1] / MENU_SCALE,
+        ];
+
+        // Settings / profiles modal gets the input first.
+        if self.settings_open.load(Relaxed) {
+            let mr = settings_modal(w, h);
+            let mclose = [mr[0] + mr[2] - 20.0, mr[1] + 9.0, 12.0, 12.0];
+            if event.button == 0 && point_in(mclose, m) {
+                self.settings_open.store(false, Relaxed);
+                return Flow::Cancel;
+            }
+            if !point_in(mr, m) {
+                self.settings_open.store(false, Relaxed);
+                return Flow::Cancel;
+            }
+            if event.button == 0 {
+                for i in 0..3usize {
+                    let r = [mr[0] + mr[2] - 66.0 + i as f32 * 14.0, mr[1] + 12.0, 9.0, 9.0];
+                    if point_in(r, m) {
+                        host.set_setting(ID, "accent", &i.to_string());
+                        return Flow::Cancel;
+                    }
+                }
+            }
+            let body_h = mr[3] - 44.0;
+            let content = CONFIG_MODS.len() as f32 * 28.0 + 6.0;
+            let ms = (self.settings_scroll.load(Relaxed) as f32)
+                .min((content - body_h).max(0.0));
+            let mut my = mr[1] + 34.0 + 4.0 - ms;
+            for def in CONFIG_MODS.iter() {
+                let row = [mr[0] + 10.0, my, mr[2] - 20.0, 26.0];
+                if point_in(row, m) {
+                    if let Some(slot) = slot_number(def.key) {
+                        let load_r = [row[0] + row[2] - 146.0, row[1] + 5.0, 66.0, 16.0];
+                        let save_r = [row[0] + row[2] - 76.0, row[1] + 5.0, 70.0, 16.0];
+                        if point_in(load_r, m) {
+                            match load_slot(host, slot) {
+                                Ok(()) => self.config_msg(&format!("Загружен профиль {slot}")),
+                                Err(error) => self.config_msg(&format!("Ошибка загрузки: {error}")),
+                            }
+                            play_ui(host, "minecraft:ui.button.click");
+                        } else if point_in(save_r, m) {
+                            match save_slot(host, slot) {
+                                Ok(()) => self.config_msg(&format!("Сохранён профиль {slot}")),
+                                Err(error) => self.config_msg(&format!("Ошибка сохранения: {error}")),
+                            }
+                            play_ui(host, "minecraft:ui.button.click");
+                        }
+                    } else {
+                        self.toggle_module(host, def.key);
+                    }
+                    return Flow::Cancel;
+                }
+                my += 28.0;
+            }
+            return Flow::Cancel;
+        }
+
+        // Bottom capsule, corner actions and the floating close button.
+        let cap = capsule_rect(g, w, h);
+        if event.button == 0 {
+            let set_r = [cap[0] + cap[2] - 104.0, cap[1], 104.0, cap[3]];
+            let search_r = [cap[0], cap[1], cap[2] - 104.0, cap[3]];
+            if point_in(set_r, m) {
+                self.settings_open.store(true, Relaxed);
+                self.search_focus.store(false, Relaxed);
+                return Flow::Cancel;
+            }
+            if point_in(search_r, m) {
+                self.search_focus.store(true, Relaxed);
+                return Flow::Cancel;
+            }
+            self.search_focus.store(false, Relaxed);
+            if point_in(hide_all_rect(w, h), m) {
+                self.hide_all(host);
+                return Flow::Cancel;
+            }
+            if point_in(telegram_rect(h), m) {
+                self.toast("Наш Телеграм: t.me/chapez");
+                return Flow::Cancel;
+            }
+            let close = [g.x0 + g.total_w - 10.0, g.top - 16.0, 13.0, 13.0];
+            if point_in(close, m) {
+                self.set_menu(false);
+                return Flow::Cancel;
+            }
+        }
+
+        let query = self
+            .search
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let expanded = *self.expanded.lock().unwrap_or_else(|p| p.into_inner());
+        let scrolls = *self.col_scroll.lock().unwrap_or_else(|p| p.into_inner());
+        let collapsed = *self.collapsed.lock().unwrap_or_else(|p| p.into_inner());
+        let cols = columns();
+
+        for (ci, list) in cols.iter().enumerate() {
+            let rows = filtered(list, &query);
+            let mut crect = column_rect(g, ci, &rows, expanded);
+            if collapsed[ci] {
+                crect[3] = COL_HEADER_H + 2.0;
+            }
+            let [x, y, cw, ch] = crect;
+            if !point_in([x, y, cw, ch], m) {
+                continue;
+            }
+            if event.button == 0 && point_in([x, y, cw, COL_HEADER_H - 2.0], m) {
+                let mut c = self.collapsed.lock().unwrap_or_else(|p| p.into_inner());
+                c[ci] = !c[ci];
+                return Flow::Cancel;
+            }
+            if collapsed[ci] {
+                return Flow::Cancel;
+            }
+            let body_y = y + COL_HEADER_H + 1.0;
+            let body_h = ch - COL_HEADER_H - 2.0;
+            let (base, content) = list_geometry(&rows, expanded, body_h);
+            let sc = (scrolls[ci] as f32).min((content - body_h).max(0.0));
+            let mut ry = body_y + 2.0 - sc;
+            for def in &rows {
+                let exp = expanded == Some(def.key);
+                let rh = base + if exp { expanded_extra(def.key) } else { 0.0 };
+                if ry + rh > body_y - 1.0 && ry < body_y + body_h {
+                    let row = [x + 4.0, ry, cw - 8.0, (base - 1.0).max(10.0)];
+                    let chev = [row[0] + row[2] - 10.0, row[1], 10.0, row[3]];
+                    if event.button == 0 && point_in(chev, m) {
+                        self.toggle_expanded(def.key);
+                        return Flow::Cancel;
+                    }
+                    let action = is_action_module(def.key);
+                    if !action {
+                        let sw = [
+                            row[0] + row[2] - 29.0,
+                            row[1] + (row[3] - 9.0) * 0.5,
+                            18.0,
+                            9.0,
+                        ];
+                        if event.button == 1 || point_in(sw, m) {
+                            self.toggle_module(host, def.key);
+                            return Flow::Cancel;
+                        }
+                    }
+                    if exp {
+                        let mut cy = ry + base + 3.0;
+                        for (cidx, ctl) in controls(def.key).iter().enumerate() {
+                            let chh = ctl_h(ctl);
+                            let crect = [row[0] + 4.0, cy, row[2] - 8.0, chh];
+                            if event.button == 0 && point_in(crect, m) {
+                                self.hit_inline(host, def.key, ctl, cidx, m, row, cy);
+                                return Flow::Cancel;
+                            }
+                            cy += chh;
+                        }
+                    }
+                    if event.button == 0 && point_in(row, m) {
+                        if action && def.key != "sdk_info" && def.key != "config_info" {
+                            self.toggle_module(host, def.key);
+                        } else {
+                            self.toggle_expanded(def.key);
+                        }
+                        return Flow::Cancel;
+                    }
+                }
+                ry += rh;
+            }
+            return Flow::Cancel;
+        }
+        Flow::Cancel
+    }
+
+    fn scroll_multi(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        let _ = host;
+        let steps = -event.scroll[1].signum() as i32;
+        if steps == 0 {
+            return Flow::Cancel;
+        }
+        let w = f32::from_bits(self.scr_w.load(Relaxed));
+        let h = f32::from_bits(self.scr_h.load(Relaxed));
+        let m = [
+            event.screen.mouse[0] / MENU_SCALE,
+            event.screen.mouse[1] / MENU_SCALE,
+        ];
+
+        if self.settings_open.load(Relaxed) {
+            let mr = settings_modal(w, h);
+            if point_in(mr, m) {
+                let body_h = mr[3] - 44.0;
+                let content = CONFIG_MODS.len() as f32 * 28.0 + 6.0;
+                let max = (content - body_h).max(0.0) as u32;
+                let cur = self.settings_scroll.load(Relaxed) as i32;
+                self.settings_scroll.store(
+                    (cur + steps * 28).clamp(0, max as i32) as u32,
+                    Relaxed,
+                );
+            }
+            return Flow::Cancel;
+        }
+
+        let g = grid(w, h);
+        let expanded = *self.expanded.lock().unwrap_or_else(|p| p.into_inner());
+        let query = self
+            .search
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let collapsed = *self.collapsed.lock().unwrap_or_else(|p| p.into_inner());
+        for (ci, list) in columns().iter().enumerate() {
+            let rows = filtered(list, &query);
+            let mut crect = column_rect(g, ci, &rows, expanded);
+            if collapsed[ci] {
+                crect[3] = COL_HEADER_H + 2.0;
+            }
+            if !point_in(crect, m) {
+                continue;
+            }
+            if collapsed[ci] {
+                return Flow::Cancel;
+            }
+            let body_h = crect[3] - COL_HEADER_H - 2.0;
+            let (_, content) = list_geometry(&rows, expanded, body_h);
+            let max = (content - body_h).max(0.0) as u32;
+            let mut scrolls = self.col_scroll.lock().unwrap_or_else(|p| p.into_inner());
+            scrolls[ci] = (scrolls[ci] as i32 + steps * 18).clamp(0, max as i32) as u32;
+            self.drag.store(-1, Relaxed);
+            return Flow::Cancel;
+        }
+        Flow::Cancel
+    }
+
+    fn drag_multi(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseDraggedPreEvent<'_>,
+    ) -> Flow {
+        if event.button != 0 {
+            return Flow::Continue;
+        }
+        let ci = self.drag.load(Relaxed);
+        if ci < 0 {
+            return Flow::Continue;
+        }
+        let key = match *self.expanded.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some(k) => k,
+            None => return Flow::Continue,
+        };
+        let ctls = controls(key);
+        let (k, min, max, step) = match ctls.get(ci as usize) {
+            Some(Ctl::Slider(k, _, min, max, step)) => (*k, *min, *max, *step),
+            _ => return Flow::Continue,
+        };
+        let w = f32::from_bits(self.scr_w.load(Relaxed));
+        let h = f32::from_bits(self.scr_h.load(Relaxed));
+        let g = grid(w, h);
+        let query = self
+            .search
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let scrolls = *self.col_scroll.lock().unwrap_or_else(|p| p.into_inner());
+        for (col, list) in columns().iter().enumerate() {
+            if !list.iter().any(|d| d.key == key) {
+                continue;
+            }
+            let rows = filtered(list, &query);
+            let crect = column_rect(g, col, &rows, Some(key));
+            let body_h = crect[3] - COL_HEADER_H - 2.0;
+            let (base, content) = list_geometry(&rows, Some(key), body_h);
+            let sc = (scrolls[col] as f32).min((content - body_h).max(0.0));
+            let mut ry = g.top + COL_HEADER_H + 3.0 - sc;
+            for def in &rows {
+                let exp = def.key == key;
+                let rh = base + if exp { expanded_extra(def.key) } else { 0.0 };
+                if exp {
+                    let row_x = g.x0 + col as f32 * (g.col_w + COL_GAP) + 4.0;
+                    let row_w = g.col_w - 8.0;
+                    let mut cy = ry + base + 3.0;
+                    for (i, ctl) in controls(key).iter().enumerate() {
+                        if i == ci as usize {
+                            break;
+                        }
+                        cy += ctl_h(ctl);
+                    }
+                    let track = [row_x + 8.0, cy + 17.0, row_w - 16.0, 2.5];
+                    let mx = event.screen.mouse[0] / MENU_SCALE;
+                    let f = ((mx - track[0]) / track[2]).clamp(0.0, 1.0) as f64;
+                    let value = min + (max - min) * f;
+                    set_num(
+                        host,
+                        k,
+                        visuals::quantize(value, min, max, step),
+                        step,
+                    );
+                    return Flow::Cancel;
+                }
+                ry += rh;
+            }
+        }
+        Flow::Continue
+    }
+
+    fn draw_menu(&self, host: &dyn ClientHost, raw: &mut dyn DrawContext, raw_mouse: [f32; 2]) {
+        let mut view = View {
+            inner: raw,
+            k: MENU_SCALE,
+        };
+        let batch: &mut dyn DrawContext = &mut view;
+        let [w, h] = batch.size();
+        let mouse = [raw_mouse[0] / MENU_SCALE, raw_mouse[1] / MENU_SCALE];
+        self.scr_w.store(w.to_bits(), Relaxed);
+        self.scr_h.store(h.to_bits(), Relaxed);
+        let accent = acc(host);
+        let g = grid(w, h);
+        let query = self
+            .search
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let expanded = *self.expanded.lock().unwrap_or_else(|p| p.into_inner());
+        let scrolls = *self.col_scroll.lock().unwrap_or_else(|p| p.into_inner());
+        let collapsed = *self.collapsed.lock().unwrap_or_else(|p| p.into_inner());
+        let sec = 0xaaffffffu32;
+        let ter = 0x66ffffffu32;
+
+        for (ci, list) in columns().iter().enumerate() {
+            let rows = filtered(list, &query);
+            let col_exp = if expanded.is_some_and(|k| list.iter().any(|d| d.key == k)) {
+                expanded
+            } else {
+                None
+            };
+            let mut crect = column_rect(g, ci, &rows, col_exp);
+            if collapsed[ci] {
+                crect[3] = COL_HEADER_H + 2.0;
+            }
+            let [x, y, cw, ch] = crect;
+            let hov_col = point_in([x, y, cw, ch], mouse);
+            fill_round(
+                batch,
+                [x - 1.0, y + 2.0, cw + 2.0, ch + 2.0],
+                11.0,
+                0x18000000,
+            );
+            glass(
+                batch,
+                [x, y, cw, ch],
+                10.0,
+                if hov_col { 0x26ffffff } else { 0x1bffffff },
+                if hov_col { 0x3dffffff } else { 0x29ffffff },
+            );
+            // Glass sheen across the top edge.
+            batch.fill_gradient([x + 2.0, y + 2.0, cw - 4.0, 28.0], 0x12ffffff, 0x00ffffff);
+
+            if hov_col {
+                fill_round(batch, [x + 1.0, y + 1.0, cw - 2.0, COL_HEADER_H - 2.0], 9.0, 0x07ffffff);
+            }
+            fill_round(batch, [x + 9.0, y + 7.0, 3.0, 3.0], 1.5, accent_glow(accent, 0xff));
+            batch.text(COL_NAMES[ci], [x + 16.0, y + 4.5], 0xf7ffffff, true);
+
+            let shown = rows.len();
+            let cnt = format!("{shown}");
+            let cntw = batch.text_width(&cnt);
+            batch.text(&cnt, [x + cw - cntw - 23.0, y + 4.5], ter, false);
+            batch.text(
+                if collapsed[ci] { ">" } else { "v" },
+                [x + cw - 10.0, y + 4.5],
+                0x8affffff,
+                false,
+            );
+            batch.fill(
+                [x + 8.0, y + COL_HEADER_H - 1.0, cw - 16.0, 1.0],
+                0x12ffffff,
+            );
+
+            if collapsed[ci] {
+                continue;
+            }
+
+            let body_y = y + COL_HEADER_H + 1.0;
+            let body_h = ch - COL_HEADER_H - 2.0;
+            let (base, content) = list_geometry(&rows, expanded, body_h);
+            let sc = (scrolls[ci] as f32).min((content - body_h).max(0.0));
+
+            let clipped = batch
+                .push_clip([x + 1.0, body_y, cw - 2.0, body_h])
+                .is_ok();
+            if rows.is_empty() {
+                let txt = "Ничего не найдено";
+                let tw = batch.text_width(txt);
+                batch.text(
+                    txt,
+                    [x + (cw - tw) * 0.5, body_y + 16.0],
+                    ter,
+                    false,
+                );
+            }
+
+            let mut ry = body_y + 2.0 - sc;
+            for def in &rows {
+                let exp = expanded == Some(def.key);
+                let extra = if exp { expanded_extra(def.key) } else { 0.0 };
+                let rh = base + extra;
+                if ry + rh > body_y - 1.0 && ry < body_y + body_h {
+                    let row = [x + 4.0, ry, cw - 8.0, (base - 1.0).max(10.0)];
+                    let enabled = self.module_on(host, def.key);
+                    let action = is_action_module(def.key);
+                    let hover = point_in(row, mouse);
+                    if hover || enabled {
+                        fill_round(
+                            batch,
+                            row,
+                            5.0,
+                            if hover { 0x15ffffff } else { 0x08ffffff },
+                        );
+                    }
+                    let can_expand = !controls(def.key).is_empty();
+                    let reserve = if action { 14.0 } else { 34.0 };
+                    menu::text_fit(
+                        batch,
+                        def.label,
+                        [row[0] + 5.0, row[1] + (row[3] - 9.0) * 0.5],
+                        row[2] - reserve,
+                        if enabled {
+                            0xf7ffffff
+                        } else if hover {
+                            0xceffffff
+                        } else {
+                            0x8cffffff
+                        },
+                    );
+                    if !action {
+                        self.ui_switch(
+                            batch,
+                            [
+                                row[0] + row[2] - 27.0,
+                                row[1] + (row[3] - 9.0) * 0.5,
+                                17.0,
+                                9.0,
+                            ],
+                            def.key,
+                            enabled,
+                            accent,
+                        );
+                    } else if def.key == "sdk_info" {
+                        let q = "?";
+                        let qw = batch.text_width(q);
+                        batch.text(q, [row[0] + row[2] - qw - 5.0, row[1] + 2.5], ter, false);
+                    }
+                    if can_expand {
+                        batch.text(
+                            if exp { "v" } else { ">" },
+                            [row[0] + row[2] - 9.0, row[1] + (row[3] - 9.0) * 0.5],
+                            if exp { accent_glow(accent, 0xdd) } else { 0x55ffffff },
+                            false,
+                        );
+                    }
+
+                    if exp {
+                        let panel = [
+                            row[0] + 2.0,
+                            ry + base,
+                            row[2] - 4.0,
+                            (extra - 4.0).max(1.0),
+                        ];
+                        fill_round(batch, panel, 7.0, 0x0bffffff);
+                        round_outline(batch, panel, 7.0, 0x1fffffff);
+                        let mut cy = panel[1] + 3.0;
+                        for ctl in controls(def.key).iter() {
+                            self.inline_ctl(
+                                host,
+                                batch,
+                                ctl,
+                                panel[0] + 2.0,
+                                cy,
+                                panel[2] - 4.0,
+                                mouse,
+                                accent,
+                            );
+                            cy += ctl_h(ctl);
+                        }
+                    }
+                }
+                ry += rh;
+            }
+            if clipped {
+                let _ = batch.pop_clip();
+            }
+            if content > body_h + 0.5 {
+                menu::scrollbar(
+                    batch,
+                    [x + cw - 6.0, body_y + 4.0, 2.0, body_h - 8.0],
+                    sc as usize,
+                    content as usize,
+                    body_h as usize,
+                    accent,
+                );
+            }
+        }
+
+        // Floating close button.
+        let close = [g.x0 + g.total_w - 10.0, g.top - 16.0, 13.0, 13.0];
+        let hc = point_in(close, mouse);
+        fill_round(
+            batch,
+            close,
+            6.5,
+            if hc { 0x3dffffff } else { 0x1bffffff },
+        );
+        round_outline(
+            batch,
+            close,
+            6.5,
+            if hc { 0x66ffffff } else { 0x2bffffff },
+        );
+        let xw = batch.text_width("x");
+        batch.text(
+            "x",
+            [close[0] + (close[2] - xw) * 0.5, close[1] + 2.0],
+            if hc { 0xf7ffffff } else { 0x9effffff },
+            false,
+        );
+
+        // Search + settings capsule.
+        let cap = capsule_rect(g, w, h);
+        fill_round(
+            batch,
+            [cap[0] + 1.0, cap[1] + 2.0, cap[2] - 2.0, cap[3]],
+            14.0,
+            0x18000000,
+        );
+        glass(batch, cap, 13.5, 0x22ffffff, 0x3bffffff);
+        batch.fill_gradient(
+            [cap[0] + 2.0, cap[1] + 1.0, cap[2] - 4.0, cap[3] * 0.55],
+            0x14ffffff,
+            0x00ffffff,
+        );
+        let set_w = 104.0;
+        let search_w = cap[2] - set_w;
+        let focused = self.search_focus.load(Relaxed);
+        if focused {
+            round_outline(
+                batch,
+                [cap[0] + 1.0, cap[1] + 1.0, search_w - 1.0, cap[3] - 2.0],
+                13.0,
+                accent_glow(accent, 0x88),
+            );
+        }
+        let ix = cap[0] + 12.0;
+        let iy = cap[1] + 10.0;
+        round_outline(batch, [ix, iy, 6.0, 6.0], 3.0, sec);
+        batch.fill([ix + 5.0, iy + 5.0, 2.5, 1.0], sec);
+        let label = if query.is_empty() {
+            "Search".to_owned()
+        } else {
+            query.clone()
+        };
+        batch.text(
+            &label,
+            [ix + 12.0, cap[1] + 9.5],
+            if query.is_empty() { ter } else { 0xf7ffffff },
+            false,
+        );
+        if focused {
+            let tw = batch.text_width(&label);
+            batch.fill(
+                [ix + 12.0 + tw + 1.0, cap[1] + 8.5, 1.0, 11.0],
+                accent,
+            );
+        }
+        batch.fill(
+            [cap[0] + search_w, cap[1] + 7.0, 1.0, cap[3] - 14.0],
+            0x1fffffff,
+        );
+        let set_r = [cap[0] + search_w, cap[1], set_w, cap[3]];
+        let hset = point_in(set_r, mouse);
+        if hset {
+            fill_round(
+                batch,
+                [set_r[0] + 1.0, set_r[1] + 2.0, set_r[2] - 2.0, set_r[3] - 4.0],
+                12.0,
+                0x0dffffff,
+            );
+        }
+        let sx = set_r[0] + 10.0;
+        let sy = set_r[1] + 8.5;
+        let icon = if hset { 0xf7ffffff } else { sec };
+        for (dy, kx) in [(0.0f32, 6.0f32), (5.0, 1.5), (10.0, 4.0)] {
+            batch.fill([sx + 2.5, sy + dy, 8.0, 1.0], icon);
+            fill_round(batch, [sx + kx, sy + dy - 1.5, 4.0, 4.0], 2.0, icon);
+        }
+        batch.text(
+            "Настройки",
+            [set_r[0] + 26.0, set_r[1] + 9.5],
+            if hset { 0xf7ffffff } else { sec },
+            false,
+        );
+
+        // Hide all.
+        let ha = hide_all_rect(w, h);
+        let hha = point_in(ha, mouse);
+        glass(
+            batch,
+            ha,
+            12.0,
+            if hha { 0x2cffffff } else { 0x16ffffff },
+            if hha { 0x4dffffff } else { 0x29ffffff },
+        );
+        let hat = "Скрыть все";
+        let haw = batch.text_width(hat);
+        batch.text(
+            hat,
+            [ha[0] + (ha[2] - haw) * 0.5, ha[1] + 6.5],
+            if hha { 0xf7ffffff } else { 0x99ffffff },
+            false,
+        );
+
+        // Telegram.
+        let tg = telegram_rect(h);
+        let htg = point_in(tg, mouse);
+        glass(
+            batch,
+            tg,
+            11.0,
+            if htg { 0x26ffffff } else { 0x16ffffff },
+            if htg { 0x4dffffff } else { 0x29ffffff },
+        );
+        fill_round(
+            batch,
+            [tg[0] + 6.0, tg[1] + 4.0, 14.0, 14.0],
+            7.0,
+            accent_glow(accent, 0xd8),
+        );
+        batch.text("TG", [tg[0] + 7.5, tg[1] + 6.0], 0xff0b0d12, true);
+        batch.text(
+            "Наш Телеграм",
+            [tg[0] + 25.0, tg[1] + 6.5],
+            if htg { 0xf7ffffff } else { 0x99ffffff },
+            false,
+        );
+
+        // Toast message above the capsule.
+        let toast = self
+            .toast
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some((msg, at)) = toast {
+            if at.elapsed().as_secs_f32() < 2.5 {
+                let tw = batch.text_width(&msg);
+                let r = [
+                    ((w - tw) * 0.5 - 14.0).round(),
+                    cap[1] - 32.0,
+                    tw + 28.0,
+                    22.0,
+                ];
+                glass(batch, r, 12.0, 0x2affffff, 0x47ffffff);
+                batch.text(&msg, [r[0] + 14.0, r[1] + 7.0], 0xf7ffffff, false);
+            }
+        }
+
+        // Settings / profiles modal.
+        if self.settings_open.load(Relaxed) {
+            batch.fill([0.0, 0.0, w, h], 0x52000000);
+            let mr = settings_modal(w, h);
+            fill_round(
+                batch,
+                [mr[0] - 2.0, mr[1] + 4.0, mr[2] + 4.0, mr[3] + 4.0],
+                19.0,
+                0x20000000,
+            );
+            glass(batch, mr, 16.0, 0xdb11161d, 0x3bffffff);
+            batch.fill_gradient([mr[0] + 2.0, mr[1] + 1.0, mr[2] - 4.0, 60.0], 0x12ffffff, 0x00ffffff);
+            batch.text("Настройки", [mr[0] + 16.0, mr[1] + 11.0], 0xf7ffffff, true);
+            batch.text(
+                "Профили и оформление",
+                [mr[0] + 16.0, mr[1] + 23.0],
+                ter,
+                false,
+            );
+            for i in 0..3usize {
+                let c = [CYAN, VIOLET, ACID][i];
+                let r = [
+                    mr[0] + mr[2] - 66.0 + i as f32 * 14.0,
+                    mr[1] + 12.0,
+                    9.0,
+                    9.0,
+                ];
+                fill_round(batch, r, 4.5, c);
+                if host.setting_choice("accent").unwrap_or(0) as usize == i {
+                    round_outline(
+                        batch,
+                        [r[0] - 2.5, r[1] - 2.5, r[2] + 5.0, r[3] + 5.0],
+                        7.0,
+                        0xd9ffffff,
+                    );
+                }
+            }
+            let mclose = [mr[0] + mr[2] - 20.0, mr[1] + 9.0, 12.0, 12.0];
+            let hmc = point_in(mclose, mouse);
+            fill_round(
+                batch,
+                mclose,
+                6.0,
+                if hmc { 0x3dffffff } else { 0x14ffffff },
+            );
+            batch.text(
+                "x",
+                [mclose[0] + 4.0, mclose[1] + 2.0],
+                if hmc { 0xf7ffffff } else { 0x99ffffff },
+                false,
+            );
+            batch.fill(
+                [mr[0] + 14.0, mr[1] + 35.0, mr[2] - 28.0, 1.0],
+                0x14ffffff,
+            );
+
+            let body = [mr[0] + 8.0, mr[1] + 40.0, mr[2] - 16.0, mr[3] - 52.0];
+            let content = CONFIG_MODS.len() as f32 * 28.0 + 6.0;
+            let ms = (self.settings_scroll.load(Relaxed) as f32)
+                .min((content - body[3]).max(0.0));
+            let clipped = batch.push_clip(body).is_ok();
+            let mut my = body[1] + 4.0 - ms;
+            for def in CONFIG_MODS.iter() {
+                if my + 28.0 > body[1] && my < body[1] + body[3] {
+                    let row = [body[0] + 2.0, my, body[2] - 4.0, 26.0];
+                    let hrow = point_in(row, mouse);
+                    if hrow {
+                        fill_round(batch, row, 7.0, 0x10ffffff);
+                    }
+                    if slot_number(def.key).is_some() {
+                        menu::text_fit(
+                            batch,
+                            def.label,
+                            [row[0] + 10.0, row[1] + 9.0],
+                            row[2] - 150.0,
+                            0xb8ffffff,
+                        );
+                        let load_r = [row[0] + row[2] - 146.0, row[1] + 5.0, 66.0, 16.0];
+                        let save_r = [row[0] + row[2] - 76.0, row[1] + 5.0, 70.0, 16.0];
+                        let hl = point_in(load_r, mouse);
+                        let hs = point_in(save_r, mouse);
+                        fill_round(
+                            batch,
+                            load_r,
+                            6.0,
+                            if hl { 0x20ffffff } else { 0x0dffffff },
+                        );
+                        fill_round(
+                            batch,
+                            save_r,
+                            6.0,
+                            if hs { 0x20ffffff } else { 0x0dffffff },
+                        );
+                        round_outline(batch, load_r, 6.0, 0x2bffffff);
+                        round_outline(batch, save_r, 6.0, 0x2bffffff);
+                        batch.text("Загрузить", [load_r[0] + 9.0, load_r[1] + 5.0], accent, false);
+                        batch.text("Сохранить", [save_r[0] + 9.0, save_r[1] + 5.0], accent, false);
+                    } else {
+                        menu::text_fit(
+                            batch,
+                            def.label,
+                            [row[0] + 10.0, row[1] + 9.0],
+                            row[2] - 80.0,
+                            0xb8ffffff,
+                        );
+                        let action = if def.key.starts_with("preset_") {
+                            "Применить"
+                        } else {
+                            ">"
+                        };
+                        let aw = batch.text_width(action);
+                        batch.text(
+                            action,
+                            [row[0] + row[2] - aw - 10.0, row[1] + 9.0],
+                            accent,
+                            false,
+                        );
+                    }
+                }
+                my += 28.0;
+            }
+            if clipped {
+                let _ = batch.pop_clip();
+            }
+            if content > body[3] + 0.5 {
+                menu::scrollbar(
+                    batch,
+                    [mr[0] + mr[2] - 6.0, body[1] + 2.0, 2.0, body[3] - 4.0],
+                    ms as usize,
+                    content as usize,
+                    body[3] as usize,
+                    accent,
+                );
+            }
+            let msg = self
+                .config_msg
+                .lock()
+                .map(|m| m.clone())
+                .unwrap_or_default();
+            if !msg.is_empty() {
+                menu::text_fit(
+                    batch,
+                    &msg,
+                    [mr[0] + 16.0, mr[1] + mr[3] - 17.0],
+                    mr[2] - 32.0,
+                    accent,
+                );
+            }
+        }
     }
 }
 

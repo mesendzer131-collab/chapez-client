@@ -1,4 +1,4 @@
-"""Install the attached launcher into Program Files, then start it."""
+"""Install the attached launcher into Program Files or LocalAppData, then start it."""
 from pathlib import Path
 import ctypes
 import json
@@ -8,11 +8,28 @@ import sys
 import zipfile
 
 
-def home():
-    program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles')
-    if program_files:
-        return Path(program_files) / 'Chapez'
+def home(scope='machine'):
+    if scope == 'machine':
+        program_files = os.environ.get('ProgramW6432') or os.environ.get('ProgramFiles')
+        if program_files:
+            return Path(program_files) / 'Chapez'
     return Path(os.environ['LOCALAPPDATA']) / 'Chapez'
+
+
+def shortcut_locations(scope):
+    if scope == 'machine':
+        desktop = Path(os.environ.get('PUBLIC', r'C:\Users\Public')) / 'Desktop'
+        start_menu = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Microsoft/Windows/Start Menu/Programs'
+        return [
+            (desktop / 'Chapez.lnk', 'Chapez Client'),
+            (start_menu / 'Chapez.lnk', 'Chapez Client'),
+        ]
+    profile = Path(os.environ.get('USERPROFILE', str(Path.home())))
+    appdata = Path(os.environ.get('APPDATA', str(profile / 'AppData/Roaming')))
+    return [
+        (profile / 'Desktop' / 'Chapez.lnk', 'Chapez Client'),
+        (appdata / 'Microsoft/Windows/Start Menu/Programs' / 'Chapez.lnk', 'Chapez Client'),
+    ]
 
 
 def shortcut(target, link, description):
@@ -41,8 +58,9 @@ def shortcut(target, link, description):
 def main():
     if not getattr(sys, 'frozen', False) or not hasattr(sys, '_MEIPASS'):
         raise RuntimeError('Запустите Chapez All-in-One.exe')
-    config = json.loads((Path(sys._MEIPASS) / 'bootstrap.json').read_text())
-    root = home() / 'launcher' / config['version']
+    config = json.loads((Path(sys._MEIPASS) / 'bootstrap.json').read_text(encoding='utf-8'))
+    scope = config.get('scope', 'machine')
+    root = home(scope) / 'launcher' / config['version']
     marker = root / '.complete'
     if not marker.exists():
         root.mkdir(parents=True, exist_ok=True)
@@ -54,10 +72,8 @@ def main():
                 archive.extract(entry, root)
         marker.write_text(config['version'], encoding='ascii')
     launcher = root / 'Chapez Launcher.exe'
-    desktop = Path(os.environ.get('PUBLIC', r'C:\Users\Public')) / 'Desktop'
-    start_menu = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Microsoft/Windows/Start Menu/Programs'
-    shortcut(launcher, desktop / 'Chapez.lnk', 'Chapez Client')
-    shortcut(launcher, start_menu / 'Chapez.lnk', 'Chapez Client')
+    for link, description in shortcut_locations(scope):
+        shortcut(launcher, link, description)
     subprocess.Popen([str(launcher), '--autoplay', *sys.argv[1:]], cwd=root)
 
 

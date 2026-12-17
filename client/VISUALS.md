@@ -22,8 +22,47 @@ The native mod keeps version 3.0.0 to match the installed Horizon camera patch.
   Both builders use normal reach, inventory and server permissions; rejected
   placements retry after one second. Existing nonreplaceable blocks are preserved.
 
+## Winter title screen and offline accounts
+
+The vanilla panorama title is replaced by a custom winter scene: night sky, aurora
+ribbons, twinkling stars, moon halo, snowy mountains and pines, snow drifts and
+falling snow. The lookup/layout still follows the vanilla title hitboxes, so the
+glass buttons for Singleplayer, Multiplayer, Realms, the four icon buttons,
+Options and Quit keep working exactly as before, including disabled states.
+
+- The "Менеджер аккаунтов" button and the account chip in the top-right corner
+  open the built-in account manager.
+- Nicknames are validated (`1–16` characters, `A-Z`, `a-z`, `0-9`, `_`).
+- The "Случайный ник" button generates a winter-themed nickname and a new skin.
+- The skin preview is a deterministic 8x8 pixel face generated from the saved
+  skin seed; "Новый скин" picks another seed.
+- "Сохранить" writes `account.json` (`{"name": "...", "skin": <seed>}`) to the
+  mod data folder (`<game_dir>/horizon-mod-data/chapez_client/`). The launcher
+  reads that name on the next start and passes it to Horizon as `--name`, so it
+  becomes the real offline profile rather than a visual nickname override.
+- In the manager Enter saves, Tab toggles the text focus, Escape closes the
+  modal; typed characters are accepted only in the focused nickname field.
+
+## Glass block
+
+The `glassblock` module in Visuals ("Стекло блока", enabled by default) draws
+the block under the crosshair as a glass cube: six translucent faces, glowing
+edges (wide soft glow plus saturated core line) and an animated highlight band
+sliding over the top and front faces.
+
+- `glass_color`: accent / white / ice / violet.
+- `glass_alpha`: face opacity 4–40% (default 16%), gently pulsing.
+- `glass_width`: edge thickness 1–5 (default 2).
+- `glass_edges`: glowing edges on/off.
+- `glass_through`: walls and other blocks do not hide the glass cube (default on;
+  switch off for normal depth testing).
+- `glass_shimmer`: moving highlight band on/off.
+
 ## Changes
 
+- Custom winter title screen, account chip and offline account manager with
+  procedural 8x8 skin preview and `account.json` persistence.
+- Glass block highlight: translucent faces, glowing edges and shimmer.
 - Seven categories: Combat, Movement, Visuals, HUD, Cosmetics, Misc and Configs.
 - Separate scrolling lists, readable choices, animated switches, descriptions and a live crosshair preview.
 - Crosshair shape, RGB, opacity, outline, center dot, line thickness and movement spread.
@@ -55,6 +94,11 @@ Trails apply to the local player; arrow trails are not included.
 Hit effects follow health updates after a local attack; attribution cannot be guaranteed
 when several players damage the same entity simultaneously.
 Offline ping may be unknown and is shown as `-- ms`.
+The title screen override applies only to the `title` screen; world select, options,
+multiplayer and other vanilla screens remain unchanged. Custom title buttons reuse the
+vanilla hitboxes, so button positions are fixed by the game's title layout.
+The account manager is drawn inside the title screen; the saved nickname is applied by
+the launcher on the next start (`--name`), not to the already running session.
 
 ## Build and launch
 
