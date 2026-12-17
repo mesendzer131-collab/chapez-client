@@ -411,6 +411,8 @@ struct Mod {
     acct_open: AtomicBool,
     acct_focus: AtomicBool,
     acct_input: Mutex<String>,
+    /// Account nickname saved by the manager: applied on the fly, without a relaunch.
+    live_nick: Mutex<String>,
     acct_skin: AtomicU32,
     acct_msg: Mutex<String>,
     acct_msg_good: AtomicBool,
@@ -2096,6 +2098,18 @@ fn parse_account(text: &str) -> Option<(String, u32)> {
 
 fn account_json(name: &str, skin: u32) -> String {
     format!("{{\n  \"name\": \"{name}\",\n  \"skin\": {skin}\n}}\n")
+}
+
+/// The profile name the game was launched with (the launcher passes it as
+/// both `--name` and `HORIZON_PLAYER_NAME`).
+fn profile_base_name() -> &'static str {
+    static BASE_NAME: OnceLock<String> = OnceLock::new();
+    BASE_NAME.get_or_init(|| {
+        std::env::var("HORIZON_PLAYER_NAME")
+            .ok()
+            .filter(|name| nickname::valid_offline_name(name))
+            .unwrap_or_else(|| "timur".to_owned())
+    })
 }
 
 fn chip_width(nick: &str) -> f32 {
@@ -5938,24 +5952,45 @@ impl Hooks for Mod {
     }
 
     fn player_name_format(&self, context: &dyn LoopContext, event: &mut mod_api::PlayerNameFormatEvent<'_>) {
-        if !ctx_on(context, "nickswitcher") {
-            return;
-        }
-        static BASE_NAME: OnceLock<String> = OnceLock::new();
-        let base = BASE_NAME.get_or_init(|| {
-            std::env::var("HORIZON_PLAYER_NAME")
-                .ok()
-                .filter(|name| nickname::valid_offline_name(name))
-                .unwrap_or_else(|| "timur".to_owned())
-        });
         let mod_api::text::TextContent::Literal(username) = &event.username.content else {
             return;
         };
+        let base = profile_base_name();
+        if ctx_on(context, "nickswitcher") {
+            let style = context
+                .setting(ID, "nick_style")
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+            if let Some(display_name) = nickname::display_alias(username, base, style) {
+                *event.displayname = Text::literal(display_name);
+                return;
+            }
+        }
+        if let Some(display_name) = self.live_display_for(username) {
+            *event.displayname = Text::literal(display_name);
+        }
+    }
 
-        let Some(display_name) = nickname::display_alias(username, base, context.setting(ID, "nick_style").and_then(|value| value.parse::<u32>().ok()).unwrap_or(0)) else {
-            return;
-        };
-        *event.displayname = Text::literal(display_name);
+    /// Server side (singleplayer / LAN host): the Tab list shows the live nick too.
+    fn player_tab_list_name_format(
+        &self,
+        context: &dyn LoopContext,
+        event: &mut mod_api::PlayerTabListNameFormatEvent<'_>,
+    ) {
+        let base = profile_base_name();
+        if ctx_on(context, "nickswitcher") {
+            let style = context
+                .setting(ID, "nick_style")
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+            if let Some(display_name) = nickname::display_alias(event.name, base, style) {
+                *event.display_name = Some(Text::literal(display_name));
+                return;
+            }
+        }
+        if let Some(display_name) = self.live_display_for(event.name) {
+            *event.display_name = Some(Text::literal(display_name));
+        }
     }
 
     // ---- Extra client visuals --------------------------------------------
@@ -7423,17 +7458,28 @@ impl Mod {
 
     // ---- Winter title screen and offline accounts -------------------------
 
+    /// Account nickname saved in the manager, shown in place of the launched
+    /// profile name for the local player (nametag, chat, Tab list).
+    fn live_display_for(&self, username: &str) -> Option<String> {
+        let live = self.live_nick.lock().unwrap_or_else(|p| p.into_inner());
+        nickname::live_display(username, profile_base_name(), &live).map(str::to_owned)
+    }
+
     fn load_account(&self, host: &dyn ClientHost) {
         if self.acct_loaded.swap(true, Relaxed) {
             return;
         }
         let mut name = String::new();
         let mut skin = 0u32;
+        let mut live = String::new();
         if let Ok(path) = ConfigPath::new("account.json")
             && let Ok(bytes) = host.data_files().read(&path)
             && let Ok(text) = String::from_utf8(bytes)
             && let Some((n, s)) = parse_account(&text)
         {
+            if nickname::valid_offline_name(&n) {
+                live = n.clone();
+            }
             name = n;
             skin = s;
         }
@@ -7444,6 +7490,7 @@ impl Mod {
             skin = skin_from_name(&name);
         }
         *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name;
+        *self.live_nick.lock().unwrap_or_else(|p| p.into_inner()) = live;
         self.acct_skin.store(skin, Relaxed);
     }
 
@@ -7513,8 +7560,9 @@ impl Mod {
         match result {
             Ok(()) => {
                 *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name.clone();
+                *self.live_nick.lock().unwrap_or_else(|p| p.into_inner()) = name.clone();
                 self.set_acct_msg(
-                    &format!("Сохранено! Ник {name} применится при следующем запуске через лаунчер."),
+                    &format!("Сохранено! Ник {name} применён сразу — перезапуск не нужен."),
                     true,
                 );
             }
@@ -7907,7 +7955,7 @@ impl Mod {
         if msg.is_empty() {
             wrapped_text(
                 batch,
-                "Лаунчер подхватит сохранённый ник при следующем запуске.",
+                "Ник применится сразу, без перезапуска. Скин обновится при следующем запуске через лаунчер.",
                 [px + 14.0, py + 136.0],
                 pw - 28.0,
                 0x66ffffff,

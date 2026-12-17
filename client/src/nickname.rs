@@ -12,6 +12,16 @@ pub fn display_alias<'a>(username: &str, original: &str, selected: u32) -> Optio
         .then_some(ALIASES[(selected % ALIASES.len() as u32) as usize])
 }
 
+/// Live account nickname: shown in place of the launched profile name for the
+/// local player until the game is relaunched with the new name.
+pub fn live_display<'a>(username: &str, original: &str, live: &'a str) -> Option<&'a str> {
+    (valid_offline_name(original)
+        && valid_offline_name(live)
+        && live != original
+        && username.eq_ignore_ascii_case(original))
+    .then_some(live)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -24,6 +34,16 @@ mod tests {
         assert!(!valid_offline_name("this_name_is_too_long"));
         assert!(!valid_offline_name("Timur;op"));
         assert!(!valid_offline_name("Тимур"));
+    }
+
+    #[test]
+    fn live_nickname_replaces_the_launched_profile_name_only() {
+        assert_eq!(live_display("LunarFox31", "LunarFox31", "SnowyWolf11"), Some("SnowyWolf11"));
+        assert_eq!(live_display("lunarfox31", "LunarFox31", "snowywolf11"), Some("snowywolf11"));
+        assert_eq!(live_display("LunarFox31", "LunarFox31", "LunarFox31"), None);
+        assert_eq!(live_display("OtherPlayer", "LunarFox31", "SnowyWolf11"), None);
+        assert_eq!(live_display("LunarFox31", "LunarFox31", "bad;name"), None);
+        assert_eq!(live_display("LunarFox31", "LunarFox31", ""), None);
     }
 
     #[test]

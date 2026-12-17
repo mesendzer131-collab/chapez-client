@@ -37,9 +37,12 @@ Options and Quit keep working exactly as before, including disabled states.
 - The skin preview is a deterministic 8x8 pixel face generated from the saved
   skin seed; "Новый скин" picks another seed.
 - "Сохранить" writes `account.json` (`{"name": "...", "skin": <seed>}`) to the
-  mod data folder (`<game_dir>/horizon-mod-data/chapez_client/`). The launcher
-  reads that name on the next start and passes it to Horizon as `--name`, so it
-  becomes the real offline profile rather than a visual nickname override.
+  mod data folder (`<game_dir>/horizon-mod-data/chapez_client/`) and applies the
+  nickname immediately in the running game — nametag, chat and the Tab player
+  list switch to the new name without a restart (a live profile-name override
+  through the `player_name_format` and `player_tab_list_name_format` hooks).
+  The launcher also reads that name on the next start and passes it to Horizon
+  as `--name`, so after a relaunch it becomes the real offline profile.
 - In the manager Enter saves, Tab toggles the text focus, Escape closes the
   modal; typed characters are accepted only in the focused nickname field.
 
@@ -92,6 +95,10 @@ sliding over the top and front faces.
 - Clear Water removes the underwater overlay and water fog; Clear Lava removes lava fog.
 - Freelook follows the player and checks camera obstruction.
 - Nick Switcher changes the local player's display name in name tags, chat and the player list; it does not alter the actual offline profile or saved-world identity.
+- Live nickname: saving a nickname in the account manager replaces the launched
+  profile name for the local player on the fly (nametag, chat, Tab list) via the
+  name-format hooks; no restart is needed. Account data is still written to
+  `account.json` for the next launch.
 - Trails and particle cosmetics follow the player rather than the third-person camera.
 - Kill effects require a reported death; unloading a target no longer triggers a false kill effect.
 - New visual settings persist in slots. Read/write errors are reported. Reset keeps saved slots.
@@ -112,8 +119,11 @@ Offline ping may be unknown and is shown as `-- ms`.
 The title screen override applies only to the `title` screen; world select, options,
 multiplayer and other vanilla screens remain unchanged. Custom title buttons reuse the
 vanilla hitboxes, so button positions are fixed by the game's title layout.
-The account manager is drawn inside the title screen; the saved nickname is applied by
-the launcher on the next start (`--name`), not to the already running session.
+The account manager is drawn inside the title screen; a saved nickname is
+applied live to the current session, and the launcher also passes it as
+`--name` on the next start. The live override is a display-name substitution
+for the local player (nametag, chat, Tab list); it does not change the
+saved-world player data or the UUID.
 
 ## Build and launch
 
