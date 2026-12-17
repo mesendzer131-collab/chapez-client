@@ -8,6 +8,8 @@ import subprocess
 import sys
 import zipfile
 
+import chapez_skin
+
 
 def payload():
     return Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'chapez-game.zip'
@@ -80,6 +82,7 @@ def launch(name, progress=lambda text: None, scope='machine'):
             '--width', '1280', '--height', '720']
     env = os.environ.copy()
     env['HORIZON_PLAYER_NAME'] = name
+    chapez_skin.prepare_launch(game, env, name)
     with (game / 'launcher.log').open('ab') as log:
         subprocess.Popen(args, cwd=client, env=env, stdin=subprocess.DEVNULL,
                          stdout=log, stderr=subprocess.STDOUT,

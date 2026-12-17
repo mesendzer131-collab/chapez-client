@@ -9,6 +9,8 @@ import subprocess
 import sys
 import argparse
 
+import chapez_skin
+
 INSTANCE = Path(os.environ["APPDATA"]) / "horizon-launcher/versions/native-0a875da-dee23d97ccbb"
 RUNTIME = Path(r"C:\altbuild\offline-client")
 GAME = Path(r"C:\altbuild\offline-game")
@@ -77,6 +79,7 @@ def main(argv=None):
         args.extend(["--world", options.world, "--creative", "--wait"])
     env = os.environ.copy()
     env["HORIZON_PLAYER_NAME"] = options.name
+    chapez_skin.prepare_launch(GAME, env, options.name)
     log = (GAME / "launcher.log").open("ab")
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     process = subprocess.Popen(args, cwd=RUNTIME, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)

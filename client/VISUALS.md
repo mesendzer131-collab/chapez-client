@@ -61,7 +61,20 @@ sliding over the top and front faces.
 ## Changes
 
 - Custom winter title screen, account chip and offline account manager with
-  procedural 8x8 skin preview and `account.json` persistence.
+  procedural 8x8 skin preview and `account.json` persistence. The launcher now
+  turns the same skin seed into a real 64x64 RGBA skin (`skin.png` in the mod
+  data folder) and passes it to Horizon through `HORIZON_OFFLINE_SKIN` and
+  `HORIZON_OFFLINE_SKIN_MODEL=classic`, so the player's body, arms and legs
+  match the face preview from the account manager.
+- KillAura V6 with two modes: "V6: ПРЕДИКТ" aims ahead of the target — over a
+  wall for a crit when the wall top is lower, or through the nearest wall end
+  when the opening is closer; "V6: ФАНТАЙМ" aims with noise at the nearest
+  currently visible hitbox point. V6 jumps for crits by default; the
+  "Килаура V6: криты" switch turns crits off (clicks by CPS/cooldown, no jump).
+- Nametags through walls: visible for players and mobs without duplicating the
+  player ESP name, plus the "Имена через стены: цели" choice (all / mobs only).
+- Kill Effects style "РАКЕТА": a rocket flies in, hits the target and explodes
+  with a fireball, shockwave rings, debris, smoke column and ground ring.
 - Glass block highlight: translucent faces, glowing edges and shimmer.
 - TargetHUD: compact minimal target plate — name, distance, mini pixel hearts
   (or a thin HP bar when hearts are disabled), no numeric HP readout.

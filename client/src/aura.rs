@@ -2,6 +2,14 @@
 //! the descent when the weapon is fully charged. There is no "crit on/off":
 //! every attack it makes is meant to be a critical hit.
 //!
+//! Besides the original V2/V3/V5 modes there are two v6 variants:
+//! - **Predict**: if a wall blocks the shot, it looks whether going over the
+//!   wall (jump crit) or around its nearer end is cheaper and pre-aims at the
+//!   crest or the gap accordingly.
+//! - **Funtime**: noisy aim at the nearest visible point of the nearest
+//!   visible hitbox. V6 criticals (the automatic jump) can be switched off,
+//!   in which case v6 aims and clicks without jumping.
+//!
 //! On a client the SDK exposes the local player's synced attribute map, so
 //! the attack cooldown comes from `minecraft:attack_speed`. If that read is
 //! unavailable, a per-weapon fallback is used so the clock never stalls.
@@ -165,13 +173,230 @@ impl Mod {
     }
 
     /// Selected KillAura mode: 0 = V2 crit, 1 = V3 anticheat bypass,
-    /// 2 = V5 BedWars edge hits. HvH always uses the crit mode because its
-    /// whole point is landing critical hits; the V3/V5 variants are opt-in.
+    /// 2 = V5 BedWars edge hits, 3 = V6 Predict, 4 = V6 Funtime. HvH always
+    /// uses the crit mode because its whole point is landing critical hits;
+    /// the other variants are opt-in.
     pub(super) fn ka_version(host: &dyn ClientHost) -> u8 {
         if on(host, "hvh") {
             return 0;
         }
-        host.setting_choice("ka_version").unwrap_or(0).min(2) as u8
+        host.setting_choice("ka_version").unwrap_or(0).min(4) as u8
+    }
+
+    /// V6: whether its attacks are critical hits (automatic jump). Turning
+    /// this off keeps the v6 aiming but clicks without jumping.
+    pub(super) fn ka_v6_crits(host: &dyn ClientHost) -> bool {
+        host.setting_bool("ka_v6_crit").unwrap_or(true)
+    }
+
+    /// First block cell whose collision shape cuts the straight segment
+    /// `from -> to`. The segment is sampled cell by cell along the ray and
+    /// each entered cell is tested precisely against its collision boxes, so
+    /// slabs, stairs, fences and thin walls all count correctly.
+    pub(super) fn first_block_on_segment(
+        host: &dyn ClientHost,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> Option<[i32; 3]> {
+        let delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+        if distance < 1e-6 {
+            return None;
+        }
+        let direction = [delta[0] / distance, delta[1] / distance, delta[2] / distance];
+        let steps = (distance / 0.08).ceil().max(1.0) as i32;
+        let mut last = [i32::MIN; 3];
+        for i in 0..=steps {
+            let t = (i as f64 / steps as f64) * distance;
+            let cell = [
+                (from[0] + direction[0] * t).floor() as i32,
+                (from[1] + direction[1] * t).floor() as i32,
+                (from[2] + direction[2] * t).floor() as i32,
+            ];
+            if cell == last {
+                continue;
+            }
+            last = cell;
+            let boxes = host.block_collision(cell);
+            if boxes.is_empty() {
+                continue;
+            }
+            for bounds in boxes {
+                let min = [
+                    cell[0] as f64 + bounds[0],
+                    cell[1] as f64 + bounds[1],
+                    cell[2] as f64 + bounds[2],
+                ];
+                let max = [
+                    cell[0] as f64 + bounds[3],
+                    cell[1] as f64 + bounds[4],
+                    cell[2] as f64 + bounds[5],
+                ];
+                if logic::ray_box(from, direction, Aabb::from_corners(min, max), distance).is_some()
+                {
+                    return Some(cell);
+                }
+            }
+        }
+        None
+    }
+
+    fn segment_clear(host: &dyn ClientHost, from: [f64; 3], to: [f64; 3]) -> bool {
+        Self::first_block_on_segment(host, from, to).is_none()
+    }
+
+    /// V6 Predict: when a wall hides the target, work out which way is
+    /// cheaper. Going over the wall means pre-aiming at the point of the
+    /// hitbox that becomes visible from the crit-jump eyes (or, if the wall
+    /// is too tall even for that, at the wall crest); going around means
+    /// pre-aiming at the nearer end of the wall, where the target will show.
+    pub(super) fn predict_aim(
+        host: &dyn ClientHost,
+        eye: [f64; 3],
+        target: &Target,
+        bounds: &Aabb,
+    ) -> [f64; 3] {
+        let aim = target.aim;
+        let Some(wall) = Self::first_block_on_segment(host, eye, aim) else {
+            return aim;
+        };
+        let min = bounds.min;
+        let max = bounds.max;
+        let height = max[1] - min[1];
+
+        // Climb the wall column that blocks the shot to find its crest.
+        let mut top = wall[1] + 1;
+        while top < wall[1] + 16 && !host.block_collision([wall[0], top, wall[2]]).is_empty() {
+            top += 1;
+        }
+        let crest = top as f64;
+
+        // Points of the hitbox that the eyes would see during the crit jump.
+        let jump_eye = [eye[0], eye[1] + 1.25, eye[2]];
+        let nearest = [
+            jump_eye[0].clamp(min[0], max[0]),
+            jump_eye[1].clamp(min[1], max[1]),
+            jump_eye[2].clamp(min[2], max[2]),
+        ];
+        let torso = combat_helpers::nearest_aim(jump_eye, min, max);
+        let top_part = [target.center[0], max[1] - height * 0.12, target.center[2]];
+        let middle = [target.center[0], min[1] + height * 0.55, target.center[2]];
+        let mut over: Option<[f64; 3]> = None;
+        for point in [nearest, torso, top_part, middle] {
+            if Self::segment_clear(host, jump_eye, point) {
+                over = Some(point);
+                break;
+            }
+        }
+
+        // Walk along the wall in both perpendicular directions to find the
+        // first gap wide enough for a shot. Only check the top row of the
+        // wall: a column is "wall" while its crest cell is solid.
+        let horizontal = [target.center[0] - eye[0], target.center[2] - eye[2]];
+        let run = (horizontal[0] * horizontal[0] + horizontal[1] * horizontal[1])
+            .sqrt()
+            .max(1e-6);
+        let perp = [-horizontal[1] / run, horizontal[0] / run];
+        let base = [wall[0] as f64 + 0.5, wall[2] as f64 + 0.5];
+        let crest_row = [top - 1, top];
+        let free_at = |x: f64, z: f64| -> bool {
+            let cx = x.floor() as i32;
+            let cz = z.floor() as i32;
+            crest_row
+                .iter()
+                .all(|&y| host.block_collision([cx, y, cz]).is_empty())
+        };
+        let mut end: Option<(f64, [f64; 3])> = None;
+        for sign in [1.0_f64, -1.0_f64] {
+            let mut s = 0.5;
+            while s < 14.0 {
+                let x = base[0] + perp[0] * s * sign;
+                let z = base[1] + perp[1] * s * sign;
+                if free_at(x, z) {
+                    let gap_x = x + perp[0] * 0.5 * sign;
+                    let gap_z = z + perp[1] * 0.5 * sign;
+                    if free_at(gap_x, gap_z) {
+                        // Pick the height at the gap closest to the target
+                        // torso whose line of sight is open.
+                        let torso_y = min[1] + height * 0.6;
+                        for y in [torso_y, aim[1], target.center[1], eye[1]] {
+                            let y = y.clamp(min[1] + 0.15, max[1] - 0.05);
+                            let point = [gap_x, y, gap_z];
+                            if Self::segment_clear(host, eye, point) {
+                                if end.is_none_or(|(best, _)| s < best) {
+                                    end = Some((s, point));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+                s += 0.25;
+            }
+        }
+
+        // Rough "swing" cost of each route: the extra height the crit jump
+        // has to cover against the sideways distance to the wall's end.
+        let over_cost = (crest - eye[1]).max(0.0) + 0.75;
+        if let Some((s, point)) = end {
+            if s < over_cost {
+                return point;
+            }
+        }
+        if let Some(point) = over {
+            return point;
+        }
+        // Neither route is open yet: wait aimed at the wall crest, ready to
+        // pick the target up as soon as the jump brings it into view.
+        [wall[0] as f64 + 0.5, crest + 0.2, wall[2] as f64 + 0.5]
+    }
+
+    /// V6 Funtime: the nearest point of the hitbox to the eyes that is not
+    /// hidden behind a block right now. Falls back to the torso point.
+    pub(super) fn funtime_aim(
+        host: &dyn ClientHost,
+        eye: [f64; 3],
+        bounds: &Aabb,
+        _rotation: (f32, f32),
+    ) -> Option<[f64; 3]> {
+        let min = bounds.min;
+        let max = bounds.max;
+        let center = bounds.center();
+        let height = max[1] - min[1];
+        let nearest = [
+            eye[0].clamp(min[0], max[0]),
+            eye[1].clamp(min[1], max[1]),
+            eye[2].clamp(min[2], max[2]),
+        ];
+        let torso = combat_helpers::nearest_aim(eye, min, max);
+        let mut candidates = vec![nearest, torso];
+        let mid_y = min[1] + height * 0.55;
+        let low_y = min[1] + height * 0.35;
+        let inset_x = (max[0] - min[0]) * 0.3;
+        let inset_z = (max[2] - min[2]) * 0.3;
+        for y in [mid_y, low_y, max[1] - height * 0.12] {
+            candidates.push([center[0], y, center[2]]);
+            for (dx, dz) in [
+                (inset_x, inset_z),
+                (inset_x, -inset_z),
+                (-inset_x, inset_z),
+                (-inset_x, -inset_z),
+            ] {
+                candidates.push([center[0] + dx, y, center[2] + dz]);
+            }
+        }
+        let mut best: Option<([f64; 3], f64)> = None;
+        for point in candidates {
+            if !Self::segment_clear(host, eye, point) {
+                continue;
+            }
+            let distance = logic::distance(eye, point);
+            if best.is_none_or(|(_, current)| distance < current) {
+                best = Some((point, distance));
+            }
+        }
+        Some(best.map(|(point, _)| point).unwrap_or(torso))
     }
 
     /// V5: whether the target stands close enough to a drop for a knockback
@@ -317,16 +542,34 @@ impl Mod {
         };
         let version = Self::ka_version(host);
         let speed = f64_of(host, "ka_speed", 40.0).clamp(1.0, 100.0) as f32;
-        let mut yaw = logic::step_yaw(rotation[0], logic::yaw_to(eye, target.aim), speed);
-        let mut pitch = logic::step_pitch(rotation[1], logic::pitch_to(eye, target.aim), speed);
-        if version == 1 {
+        let now = self.tick_now();
+        let bounds = target
+            .entity
+            .bounding_box(host)
+            .map(|b| Aabb::from_corners(b[0], b[1]));
+        let aim = if version == 3 {
+            bounds
+                .as_ref()
+                .map(|b| Self::predict_aim(host, eye, &target, b))
+                .unwrap_or(target.aim)
+        } else if version == 4 {
+            bounds
+                .as_ref()
+                .and_then(|b| Self::funtime_aim(host, eye, b, (rotation[0], rotation[1])))
+                .unwrap_or(target.aim)
+        } else {
+            target.aim
+        };
+        let mut yaw = logic::step_yaw(rotation[0], logic::yaw_to(eye, aim), speed);
+        let mut pitch = logic::step_pitch(rotation[1], logic::pitch_to(eye, aim), speed);
+        if version == 1 || version == 4 {
             let amount = f64_of(host, "ka_noise", 2.5).clamp(0.0, 10.0) as f32;
             if amount > 0.0 {
                 let noise = self
                     .killaura
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
-                    .aim_noise(self.tick_now(), amount);
+                    .aim_noise(now, amount);
                 yaw += noise[0];
                 pitch = (pitch + noise[1]).clamp(-90.0, 90.0);
             }
@@ -336,7 +579,6 @@ impl Mod {
         }
 
         let charge = self.combat_charge(host, 0.0);
-        let now = self.tick_now();
 
         // V3: no jumping. Click through the weapon cooldown with a random-ish
         // aim offset and a CPS cap, while moving normally.
@@ -374,6 +616,29 @@ impl Mod {
                 state.click_ready(now, cps)
             };
             if click {
+                self.combat_status(Status::Ready);
+                self.aura_click.store(now, Relaxed);
+                let _ = host.click_mapping("key.attack");
+            } else {
+                self.combat_status(Status::Cooldown);
+            }
+            return;
+        }
+
+        // V6 without crits: no jumps, paced clicks through the cooldown, with
+        // the v6 aim (Predict over/around walls, Funtime noisy hitboxes).
+        if version >= 3 && !Self::ka_v6_crits(host) {
+            let cps = f64_of(host, "ka_cps", 10.0).clamp(1.0, 20.0);
+            let in_sight = self.target_in_sight(host, &target, range);
+            if !in_sight {
+                self.combat_status(Status::Aiming);
+                return;
+            }
+            let click = {
+                let mut state = self.killaura.lock().unwrap_or_else(|p| p.into_inner());
+                state.click_ready(now, cps)
+            };
+            if charge >= 0.55 && click {
                 self.combat_status(Status::Ready);
                 self.aura_click.store(now, Relaxed);
                 let _ = host.click_mapping("key.attack");

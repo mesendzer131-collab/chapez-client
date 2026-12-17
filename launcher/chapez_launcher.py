@@ -282,7 +282,7 @@ class Launcher(tk.Tk):
         canvas.create_text(42, 42, text="C /", fill=ACCENT, font=("Segoe UI", 24, "bold"), anchor="w")
         canvas.create_text(104, 42, text="CHAPEZ", fill=TEXT, font=("Segoe UI", 16, "bold"), anchor="w")
         canvas.create_oval(774, 38, 782, 46, fill=ACCENT, outline="")
-        canvas.create_text(918, 42, text="HORIZON 26.3 · v1.0.7", fill=MUTED, font=("Segoe UI", 10), anchor="e")
+        canvas.create_text(918, 42, text="HORIZON 26.3 · v1.0.8", fill=MUTED, font=("Segoe UI", 10), anchor="e")
         canvas.create_line(42, 80, 918, 80, fill="#202d40")
 
         # Hero copy.

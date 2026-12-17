@@ -256,9 +256,11 @@ const HIT_FX_TICKS: u32 = 8;
 /// Ticks the procedural Kill FX explosion and ash heap last.
 const DYING_FX_TICKS: u32 = 44;
 /// How long each Kill Effects style's procedural geometry lasts.
-const KILL_EVENT_TICKS: [u32; 5] = [13, 16, 16, 24, 24];
+const KILL_EVENT_TICKS: [u32; 6] = [13, 16, 16, 24, 24, 44];
+/// Ticks the dynamite rocket flies before its warhead goes off.
+const ROCKET_FLIGHT_TICKS: u32 = 12;
 const HITCOLOR_MODES: &[&str] = &["ЦВЕТ", "ГРАДИЕНТ", "RGB"];
-const KILL_EFFECT_STYLES: &[&str] = &["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ"];
+const KILL_EFFECT_STYLES: &[&str] = &["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ", "РАКЕТА"];
 const PARTICLE_STYLES: &[&str] = &["КРИТ", "ЧАРЫ", "ИСКРЫ", "ПЫЛЬ", "ГРАДИЕНТ"];
 const PARTICLE_COLOR_MODES: &[&str] = &["ОСНОВНОЙ", "СВОЙ ЦВЕТ", "РАДУГА"];
 
@@ -297,6 +299,8 @@ struct KillEvent {
     started: u32,
     seed: u32,
     accent: [f32; 3],
+    /// Set once the rocket-style warhead has spawned its impact particles.
+    impacted: bool,
 }
 
 /// A living entity that is dying: its vanilla body is hidden and this record
@@ -666,6 +670,17 @@ fn spawn_particle(host: &mut dyn ClientHost, key: &OnceLock<ParticleKey>, pos: [
     }
 }
 
+/// Launch point of the Kill Effects "РАКЕТА" style: high in the sky off to
+/// one side, so the rocket dives diagonally onto the target.
+fn rocket_start(at: [f64; 3], seed: u32) -> [f64; 3] {
+    let side = if seed & 1 == 0 { 1.0 } else { -1.0 };
+    [
+        at[0] + side * 4.4,
+        at[1] + 6.8,
+        at[2] - side * 2.6,
+    ]
+}
+
 /// Whether the held weapon has the Sharpness enchantment: through its
 /// `minecraft:damage` effect component, with a name/tooltip fallback.
 fn weapon_has_sharpness(host: &dyn ClientHost, stack: &ItemStack) -> bool {
@@ -800,7 +815,7 @@ fn set_choice(host: &dyn ClientHost, key: &str, index: u32) {
 const CFG_TOGGLES: &[&str] = &[
     "autototem", "ka_animals", "pearlchase", "arrowdirection", "customsky", "automine",
     "automine_return", "automine_bridge", "automine_smooth",
-    "tnttimer", "crystaltimer", "pearlprediction", "nametags", "chams", "breadcrumbs",
+    "tnttimer", "crystaltimer", "pearlprediction", "nametags", "chams", "breadcrumbs", "ka_v6_crit",
     "killaura", "hvh", "hvh_crits", "hvh_spin", "hvh_bhop", "hvh_speedhack",
     "fullrange", "mace", "criticals", "reach_on", "sprint", "spider",
     "safewalk", "scaffold", "bridge_walk", "housebuilder", "fly", "fly_air", "speedhack", "esp", "esp3d",
@@ -830,7 +845,7 @@ const CFG_RANGES: &[&str] = &[
     "hitcolor_alpha",
     "automine_target",
 ];
-const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "glass_color", "particle_style", "particle_color_mode", "hitcolor_mode", "nick_style", "ka_version", "scaffold_ver", "automine_trigger"];
+const CFG_CHOICES: &[&str] = &["sword_style", "accent", "esp_targets", "xhair_style", "killeffect_style", "trail_style", "cosmetic_style", "xhair_color", "block_color", "glass_color", "particle_style", "particle_color_mode", "hitcolor_mode", "nick_style", "ka_version", "scaffold_ver", "automine_trigger", "nametags_targets"];
 
 /// Values every built-in default setting sits at. `preset_reset` writes these
 /// back so a reset really returns the mod to a fresh install.
@@ -849,7 +864,8 @@ const CFG_DEFAULTS: &[(&str, &str)] = &[
     ("critfx_ring", "true"), ("visualfx", "true"), ("visualfx_marker", "true"),
     ("visualfx_ring", "true"), ("noclip", "true"),
     ("ka_range", "3.0"), ("ka_speed", "40"),
-    ("ka_version", "0"), ("ka_noise", "2.5"), ("ka_cps", "10"),
+    ("ka_version", "0"), ("ka_noise", "2.5"), ("ka_cps", "10"), ("ka_v6_crit", "true"),
+    ("nametags_targets", "0"),
     ("hvh_range", "4.5"), ("hvh_radius", "2.4"), ("hvh_speed", "90"),
     ("hvh_cps", "14"), ("crit_range", "3.0"), ("mace_range", "16"),
     ("mace_cps", "14"), ("chat_rate", "4"), ("esp_range", "32"),
@@ -1154,10 +1170,13 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Info("ДАЛЬНОСТЬ УДАРА", "Окончательное решение сервера"),
         ],
         "killaura" => vec![
-            Ctl::Choice("ka_version", "ВЕРСИЯ", &["V2: КРИТ", "V3: ОБХОД", "V5: BEDWARS"]),
+            Ctl::Choice("ka_version", "ВЕРСИЯ", &["V2: КРИТ", "V3: ОБХОД", "V5: BEDWARS", "V6: ПРЕДИКТ", "V6: ФАНТАЙМ"]),
             Ctl::Slider("ka_speed", "СКОРОСТЬ НАВЕДЕНИЯ", 1.0, 100.0, 1.0),
-            Ctl::Slider("ka_noise", "РАЗБРОС V3 (°)", 0.0, 10.0, 0.5),
+            Ctl::Slider("ka_noise", "РАЗБРОС V3/V6 (°)", 0.0, 10.0, 0.5),
             Ctl::Slider("ka_cps", "CPS V3/V5", 1.0, 20.0, 1.0),
+            Ctl::Toggle("ka_v6_crit", "КРИТЫ V6"),
+            Ctl::Info("V6 ПРЕДИКТ", "Обходит стену: над стеной или через её конец"),
+            Ctl::Info("V6 ФАНТАЙМ", "Шум прицела и ближайшая видимая точка хитбокса"),
             Ctl::Toggle("ka_animals", "АТАКОВАТЬ ЖИВОТНЫХ"),
             Ctl::Toggle("pearlchase", "ПЕРЛ ЗА ЦЕЛЬЮ"),
             Ctl::Slider("ka_range", "ДАЛЬНОСТЬ", 2.5, 6.0, 0.1),
@@ -1312,6 +1331,7 @@ fn controls(key: &str) -> Vec<Ctl> {
             Ctl::Info("ЛИНИЯ", "Дуга полёта и точка падения"),
         ],
         "nametags" => vec![
+            Ctl::Choice("nametags_targets", "ЦЕЛИ", &["ВСЕ", "ТОЛЬКО МОБЫ"]),
             Ctl::Info("ИМЕНА", "Ник, здоровье и дистанция"),
             Ctl::Info("РАДИУС", "До 256 блоков через стены"),
         ],
@@ -1636,7 +1656,7 @@ fn module_description(key: &str) -> &'static str {
         "preset_v2" => "Килаура: автопрыжок и крит на падении по откату.",
         "preset_bedwars" => "BedWars: V5 килаура (с края — сразу, иначе крит), автомост V2 с пакетами и плавной наводкой, автототем и перл включены.",
         "automine" => "Идёт по синей линии к алмазам, сам копает руду и возвращается обратно на точку старта. Маячок отмечает место старта. Не видит скрытые сервером руды и обходит опасные блоки.",
-        "killaura" => "Автоматически наводится, прыгает и бьёт только на падении по полному откату оружия.",
+        "killaura" => "Автоматически наводится, прыгает и бьёт только на падении по полному откату оружия. V6: ПРЕДИКТ — предугадывает цель и заранее наводится над стеной для крита или на ближний конец стены; ФАНТАЙМ — шум прицела и ближайшая видимая точка хитбокса. Криты V6 можно выключить.",
         "criticals" => "Крит V1: подойдите к игроку — автоматический прыжок и удар на спаде. В воде и на лестнице крит невозможен.",
         "reach_on" => "Увеличивает выбор цели точно под прицелом. Стены перекрывают удар. Допустимую дальность определяет сервер.",
         "hvh" => "Обход противника по кругу и критические удары по откату. Без вращения камеры и ускорения.",
@@ -1656,13 +1676,13 @@ fn module_description(key: &str) -> &'static str {
         "blockoverlay" => "Цвет, толщина контура и заливка выбранного блока.",
         "glassblock" => "Стеклянные грани, светящийся контур и блик у блока под прицелом — как в старых визуалах.",
         "particles" => "Частицы и их количество после удара: крит, чары остроты, искры, пыль или градиент; цвет — основной, свой или радуга.",
-        "killeffect" => "Эффект на месте подтверждённой смерти цели: молния, взрыв, салют, облако или разлетающиеся предметы.",
+        "killeffect" => "Эффект на месте подтверждённой смерти цели: молния, взрыв, салют, облако, разлетающиеся предметы или ракета с динамитом.",
         "hitcolor" => "Заменяет красную вспышку урона кастомной: цвет, градиент или RGB-цикл с настройкой прозрачности.",
         "killfx" => "Убирает ванильную анимацию смерти и рисует процедурный взрыв, дым, искры и кучу пепла.",
         "tnttimer" => "Показывает обратный отсчёт до взрыва заряженной TNT.",
         "crystaltimer" => "Показывает время жизни энд-кристалла над ним.",
         "pearlprediction" => "Рисует дугу полёта жемчуга Края, когда она у вас в руке.",
-        "nametags" => "Имена, здоровье и дистанция до сущностей через стены.",
+        "nametags" => "Имена, здоровье и дистанция до сущностей через стены. Игроки не дублируются, если их уже подсвечивает ESP; можно оставить только мобов.",
         "chams" => "Подсвечивает силуэты сущностей цветом сквозь стены.",
         "breadcrumbs" => "Оставляет линию из точек вашего пути.",
         "guiblur" => "Размытие фона меню и инвентаря.",
@@ -2563,7 +2583,10 @@ fn find_target_preferred(host: &dyn ClientHost, range: f64, by_angle: bool, pref
     let min = [eye[0] - range, eye[1] - range, eye[2] - range];
     let max = [eye[0] + range, eye[1] + range, eye[2] + range];
     let entities = level.entities_in(host, min, max)?;
+    // V6 Funtime picks the nearest hitbox that is actually visible right now.
+    let funtime = on(host, "killaura") && Mod::ka_version(host) == 4;
     let mut best: Option<Target> = None;
+    let mut best_visible = false;
     for e in entities {
         // Never aim at ourselves (third-person/freecam/odd camera cases).
         if e == local || e.id() == local_id {
@@ -2604,11 +2627,18 @@ fn find_target_preferred(host: &dyn ClientHost, range: f64, by_angle: bool, pref
             continue;
         }
         let aim = combat_helpers::nearest_aim(eye, b.min, b.max);
+        let visible = if funtime {
+            Mod::first_block_on_segment(host, eye, aim).is_none()
+        } else {
+            false
+        };
         let angle = logic::angle_between(view, (logic::yaw_to(eye, aim), logic::pitch_to(eye, aim)));
         let better = match &best {
             None => true,
             Some(cur) => {
-                if by_angle {
+                if funtime && visible != best_visible {
+                    visible
+                } else if by_angle {
                     angle < cur.angle
                 } else {
                     dist < cur.dist
@@ -2623,6 +2653,7 @@ fn find_target_preferred(host: &dyn ClientHost, range: f64, by_angle: bool, pref
                 dist,
                 angle,
             });
+            best_visible = visible;
             if e.id() == preferred { return best; }
         }
     }
@@ -3749,13 +3780,25 @@ impl Mod {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .retain(|f| now.wrapping_sub(f.started) < HIT_FX_TICKS);
-        self.kill_events
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .retain(|e| {
-                let life = KILL_EVENT_TICKS[usize::from(e.style).min(4)];
-                now.wrapping_sub(e.started) < life
+        let mut impact: Option<[f64; 3]> = None;
+        {
+            let mut events = self.kill_events.lock().unwrap_or_else(|p| p.into_inner());
+            events.retain_mut(|e| {
+                let life = KILL_EVENT_TICKS[usize::from(e.style).min(5)];
+                let age = now.wrapping_sub(e.started);
+                if age >= life {
+                    return false;
+                }
+                if e.style == 5 && !e.impacted && age >= ROCKET_FLIGHT_TICKS {
+                    e.impacted = true;
+                    impact = Some(e.at);
+                }
+                true
             });
+        }
+        if let Some(at) = impact {
+            self.rocket_impact_fx(host, at, now);
+        }
         if on(host, "killfx") {
             self.tick_dying(host, now);
         } else {
@@ -4030,11 +4073,11 @@ impl Mod {
         }
     }
 
-    /// Kill effect: one of five styles, with particles here and procedural
+    /// Kill effect: one of six styles, with particles here and procedural
     /// geometry queued in `kill_events` for the world pass.
     fn kill_fx(&self, host: &mut dyn ClientHost, at: [f64; 3]) {
         let now = self.tick_now();
-        let style = host.setting_choice("killeffect_style").unwrap_or(0).min(4) as u8;
+        let style = host.setting_choice("killeffect_style").unwrap_or(0).min(5) as u8;
         let accent = acc(host);
         let ar = accent_rgb(host);
         let seed = now
@@ -4046,7 +4089,14 @@ impl Mod {
             if events.len() >= 16 {
                 events.remove(0);
             }
-            events.push(KillEvent { style, at, started: now, seed, accent: ar });
+            events.push(KillEvent {
+                style,
+                at,
+                started: now,
+                seed,
+                accent: ar,
+                impacted: false,
+            });
         }
         let tau = std::f64::consts::TAU;
         let mut rng = visuals::Rng::new(seed);
@@ -4197,7 +4247,7 @@ impl Mod {
                 }
             }
             // ПРЕДМЕТЫ
-            _ => {
+            4 => {
                 let count = if on(host, "fpsboost") { 12 } else { 24 };
                 let gold = visuals::mix_rgb(ar, [1.0, 0.85, 0.45], 0.5);
                 for i in 0..count {
@@ -4220,6 +4270,88 @@ impl Mod {
                         let _ = host.add_particle(&ParticleOptions::dust(*key, rgb, 0.7), pos, vel);
                     }
                 }
+            }
+            // РАКЕТА: ignition flash and a smoke trail along the dive path; the
+            // detonation particles are spawned when the warhead lands.
+            _ => {
+                let start = rocket_start(at, seed);
+                spawn_particle(host, &PK_FLASH, start, [0.0; 3]);
+                spawn_particle(host, &PK_EXPLOSION, start, [0.0, 0.0, 0.0]);
+                let count = if on(host, "fpsboost") { 12 } else { 26 };
+                for i in 0..count {
+                    let t = (i as f64 / count as f64).powf(0.85);
+                    let pos = [
+                        start[0] + (at[0] - start[0]) * t,
+                        start[1] + (at[1] + 0.6 - start[1]) * t,
+                        start[2] + (at[2] - start[2]) * t,
+                    ];
+                    let drift = [rng.range(-0.25, 0.25), rng.range(-0.1, 0.2), rng.range(-0.25, 0.25)];
+                    match i % 4 {
+                        0 => spawn_particle(host, &PK_LARGE_SMOKE, pos, drift),
+                        1 => spawn_particle(host, &PK_SMOKE, pos, drift),
+                        2 => spawn_particle(host, &PK_ASH, pos, drift),
+                        _ => spawn_particle(host, &PK_FLAME, pos, [drift[0] * 0.5, 0.05, drift[2] * 0.5]),
+                    }
+                }
+                if let Some(key) = PK_DUST.get() {
+                    let hot = visuals::mix_rgb(ar, [1.0, 0.55, 0.15], 0.6);
+                    for i in 0..6 {
+                        let t = i as f64 / 6.0;
+                        let _ = host.add_particle(
+                            &ParticleOptions::dust(*key, hot, 1.0),
+                            [
+                                start[0] + (at[0] - start[0]) * t,
+                                start[1] + (at[1] - start[1]) * t,
+                                start[2] + (at[2] - start[2]) * t,
+                            ],
+                            [0.0, 0.0, 0.0],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Particles and flashes of the rocket warhead going off on impact.
+    fn rocket_impact_fx(&self, host: &mut dyn ClientHost, at: [f64; 3], now: u32) {
+        let accent = accent_rgb(host);
+        let tau = std::f64::consts::TAU;
+        let mut rng = visuals::Rng::new(now.wrapping_mul(2_654_435_761) ^ 0x51ed_270b);
+        spawn_particle(host, &PK_EXPLOSION_EMITTER, [at[0], at[1] + 0.2, at[2]], [0.0, 0.1, 0.0]);
+        spawn_particle(host, &PK_EXPLOSION, [at[0], at[1] + 0.5, at[2]], [0.0, 0.2, 0.0]);
+        spawn_particle(host, &PK_FLASH, [at[0], at[1] + 0.7, at[2]], [0.0; 3]);
+        let count = if on(host, "fpsboost") { 18 } else { 42 };
+        for i in 0..count {
+            let angle = rng.range(0.0, tau);
+            let speed = rng.range(0.8, 4.2);
+            let pos = [
+                at[0] + rng.range(-0.2, 0.2),
+                at[1] + rng.range(0.1, 1.0),
+                at[2] + rng.range(-0.2, 0.2),
+            ];
+            let vel = [angle.cos() * speed, rng.range(0.8, 3.6), angle.sin() * speed];
+            match i % 5 {
+                0 => spawn_particle(host, &PK_FLAME, pos, vel),
+                1 => spawn_particle(
+                    host,
+                    &PK_LARGE_SMOKE,
+                    pos,
+                    [vel[0] * 0.6, vel[1] * 0.7, vel[2] * 0.6],
+                ),
+                2 => spawn_particle(host, &PK_SMOKE, pos, [vel[0] * 0.8, vel[1] * 0.8, vel[2] * 0.8]),
+                3 => spawn_particle(host, &PK_SPARK, pos, vel),
+                _ => spawn_particle(host, &PK_ASH, pos, [vel[0] * 0.5, vel[1] * 0.6, vel[2] * 0.5]),
+            }
+        }
+        if let Some(key) = PK_DUST.get() {
+            let hot = visuals::mix_rgb(accent, [1.0, 0.5, 0.1], 0.65);
+            for i in 0..12 {
+                let angle = i as f64 / 12.0 * tau;
+                let _ = host.add_particle(
+                    &ParticleOptions::dust(*key, hot, 1.5),
+                    [at[0], at[1] + 0.6, at[2]],
+                    [angle.cos() * 2.0, 1.0, angle.sin() * 2.0],
+                );
             }
         }
     }
@@ -4964,7 +5096,7 @@ impl Hooks for Mod {
             SettingSpec::toggle("cps", "Счётчик кликов", false),
             SettingSpec::toggle("potionhud", "Эффекты зелий", false),
             SettingSpec::toggle("killeffect", "Эффекты убийства", true),
-            SettingSpec::choice("killeffect_style", "Стиль убийства", ["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ"], 0),
+            SettingSpec::choice("killeffect_style", "Стиль убийства", ["МОЛНИЯ", "ВЗРЫВ", "САЛЮТ", "ОБЛАКО", "ПРЕДМЕТЫ", "РАКЕТА"], 0),
             SettingSpec::toggle("hitcolor", "Hit Color", true),
             SettingSpec::choice("hitcolor_mode", "Hit Color: режим", ["ЦВЕТ", "ГРАДИЕНТ", "RGB"], 0),
             SettingSpec::range("hitcolor_alpha", "Hit Color: прозрачность, %", 5.0, 100.0, 5.0, 60.0),
@@ -4988,13 +5120,15 @@ impl Hooks for Mod {
             SettingSpec::toggle("crystaltimer", "Таймер кристаллов", false),
             SettingSpec::toggle("pearlprediction", "Траектория жемчуга", false),
             SettingSpec::toggle("nametags", "Имена через стены", false),
+            SettingSpec::choice("nametags_targets", "Имена через стены: цели", ["ВСЕ", "ТОЛЬКО МОБЫ"], 0),
             SettingSpec::toggle("chams", "Подсветка через стены", false),
             SettingSpec::toggle("breadcrumbs", "Следы пути", false),
             SettingSpec::range("speed", "Скорость камеры", fc::MIN_SPEED, fc::MAX_SPEED, fc::SPEED_STEP, fc::DEFAULT_SPEED),
             SettingSpec::range("ka_range", "Дальность килауры", 2.5, 6.0, 0.1, 3.0),
             SettingSpec::range("ka_speed", "Скорость наведения", 1.0, 100.0, 1.0, 40.0),
-            SettingSpec::choice("ka_version", "Версия килауры", ["V2: КРИТ", "V3: ОБХОД", "V5: BEDWARS"], 0),
-            SettingSpec::range("ka_noise", "Разброс прицела V3", 0.0, 10.0, 0.5, 2.5),
+            SettingSpec::choice("ka_version", "Версия килауры", ["V2: КРИТ", "V3: ОБХОД", "V5: BEDWARS", "V6: ПРЕДИКТ", "V6: ФАНТАЙМ"], 0),
+            SettingSpec::toggle("ka_v6_crit", "Килаура V6: криты", true),
+            SettingSpec::range("ka_noise", "Разброс прицела V3/V6", 0.0, 10.0, 0.5, 2.5),
             SettingSpec::range("ka_cps", "CPS V3/V5", 1.0, 20.0, 1.0, 10.0),
 
 
@@ -5613,10 +5747,13 @@ impl Hooks for Mod {
             event.sprint = false;
             return;
         }
-        // Critical hits need the player not to sprint. V3 is the exception:
-        // it attacks while running, so sprint is left untouched there.
+        // Critical hits need the player not to sprint. V3 and v6-without-crits
+        // are the exceptions: they attack while running, so sprint is left
+        // untouched there.
+        let ka_ver = if on(host, "killaura") { Mod::ka_version(host) } else { 255 };
+        let ka_no_crits = ka_ver == 1 || (ka_ver >= 3 && !Mod::ka_v6_crits(host));
         if on(host, "criticals") || on(host, "hvh")
-            || (on(host, "killaura") && Mod::ka_version(host) != 1)
+            || (on(host, "killaura") && !ka_no_crits)
         {
             event.sprint = false;
         }
@@ -6348,8 +6485,6 @@ impl Mod {
         let fill = flags & ESP_FILL != 0;
         let show_hp = flags & ESP_HP != 0;
         let boxed = flags & ESP_3D != 0 && esp3d_range > 0.0;
-        let nametags = flags & ESP_NAMETAGS != 0;
-        let players_only = flags & ESP_PLAYERS != 0 && !nametags;
         let yaw = (camera.yaw as f64).to_radians();
         let right = [-yaw.cos(), 0.0, -yaw.sin()];
         let cap = if on(host, "fpsboost") { 64 } else { ESP_MAX_ITEMS };
@@ -6403,9 +6538,6 @@ impl Mod {
                 .kind(host)
                 .map(|kind| kind.id(host) == "minecraft:player")
                 .unwrap_or(false);
-            if players_only && !is_player {
-                continue;
-            }
             cache.items.push(EspItem {
                 center,
                 dist,
@@ -6811,12 +6943,16 @@ impl Mod {
                 let show_box = on(host, "esp_box");
                 let show_hp = on(host, "esp_hp");
                 let show_name = on(host, "esp_name");
+                let players_only = host.setting_choice("esp_targets").unwrap_or(0) == 0;
                 let mut drawn = 0;
                 for i in order {
                     if drawn >= limit {
                         break;
                     }
                     let item = &cache.items[i];
+                    if players_only && !item.player {
+                        continue;
+                    }
                     let Some(head) = host.project([item.center[0], item.max_y, item.center[2]])
                     else {
                         continue;
@@ -7117,12 +7253,20 @@ impl Mod {
             return;
         }
         let snapshot = self.esp_snapshot(host);
+        let mobs_only = host.setting_choice("nametags_targets").unwrap_or(0) == 1;
+        let esp_players = on(host, "esp")
+            && (on(host, "esp_box") || on(host, "esp_name") || on(host, "esp_hp"));
+        let esp_range = snapshot.as_ref().map(|cache| cache.esp_range).unwrap_or(0.0);
         let Some(cache) = snapshot.as_ref() else { return };
         let mut order: Vec<usize> = cache
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.dist <= 256.0)
+            .filter(|(_, item)| {
+                item.dist <= 256.0
+                    && !(item.player
+                        && (mobs_only || (esp_players && item.dist <= esp_range)))
+            })
             .map(|(i, _)| i)
             .collect();
         order.sort_by(|a, b| cache.items[*b].dist.total_cmp(&cache.items[*a].dist));
@@ -8080,7 +8224,7 @@ impl Mod {
             let mut quads: Vec<WorldQuad> = Vec::new();
             let mut lines: Vec<WorldLine> = Vec::new();
             for event in events {
-                let style = usize::from(event.style).min(4);
+                let style = usize::from(event.style).min(5);
                 let life = KILL_EVENT_TICKS[style];
                 let age = now.wrapping_sub(event.started);
                 if age >= life {
@@ -8254,7 +8398,7 @@ impl Mod {
                         }
                     }
                     // ПРЕДМЕТЫ: twenty tumbling shard billboards on ballistic arcs.
-                    _ => {
+                    4 => {
                         let gold = visuals::mix_rgb(event.accent, [1.0, 0.84, 0.42], 0.5);
                         let ground = at[1] - 0.9;
                         let t = f64::from(age);
@@ -8287,6 +8431,235 @@ impl Mod {
                                 visuals::argb((fade * 0.95).clamp(0.0, 1.0), rgb),
                                 WorldDepth::Tested,
                             ));
+                        }
+                    }
+                    // РАКЕТА: a dynamite-laden rocket dives in from the sky,
+                    // then detonates into a flash, fireball, shock rings and
+                    // a rising smoke column.
+                    _ => {
+                        let ground = at[1] - 0.9;
+                        if age < ROCKET_FLIGHT_TICKS {
+                            let t = (age as f32 / ROCKET_FLIGHT_TICKS as f32).clamp(0.0, 1.0);
+                            let ease = t * t * (1.35 - 0.35 * t);
+                            let start = rocket_start(at, event.seed);
+                            let target = [at[0], at[1] + 0.9, at[2]];
+                            let pos = [
+                                start[0] + (target[0] - start[0]) * f64::from(ease),
+                                start[1] + (target[1] - start[1]) * f64::from(ease),
+                                start[2] + (target[2] - start[2]) * f64::from(ease),
+                            ];
+                            let dir = [target[0] - start[0], target[1] - start[1], target[2] - start[2]];
+                            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-6);
+                            let axis = [dir[0] / len, dir[1] / len, dir[2] / len];
+                            let look = logic::look_vector(yaw, 0.0);
+                            let right = [look[2], 0.0, -look[0]];
+                            let point_at = |s: f64, side: f64| -> [f64; 3] {
+                                [
+                                    pos[0] + axis[0] * s + right[0] * side,
+                                    pos[1] + axis[1] * s,
+                                    pos[2] + axis[2] * s + right[2] * side,
+                                ]
+                            };
+                            let nose = [0.92, 0.16, 0.12];
+                            let body = [0.88, 0.9, 0.94];
+                            let dark = [0.16, 0.17, 0.2];
+                            let tnt = [0.85, 0.13, 0.1];
+                            let flame = [1.0, 0.62, 0.18];
+                            // Smoke trail left behind along the flight path.
+                            for k in 0..5usize {
+                                let back = (t - (k as f32) * 0.055).max(0.0);
+                                let be = back * back * (1.35 - 0.35 * back);
+                                let trail = [
+                                    start[0] + (target[0] - start[0]) * f64::from(be),
+                                    start[1] + (target[1] - start[1]) * f64::from(be),
+                                    start[2] + (target[2] - start[2]) * f64::from(be),
+                                ];
+                                let size = 0.34 + k as f64 * 0.13;
+                                let tone = visuals::mix_rgb([0.62, 0.62, 0.66], event.accent, 0.15);
+                                quads.push(WorldQuad::new(
+                                    visuals::billboard(yaw, trail, size, size * 0.9),
+                                    visuals::argb((0.34 * (1.0 - k as f32 * 0.17)).clamp(0.0, 1.0), tone),
+                                    WorldDepth::Tested,
+                                ));
+                            }
+                            // Main body, red nose cone and dark bands.
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(0.18, 0.0), 0.48, 0.78),
+                                visuals::argb(0.98, body),
+                                WorldDepth::Tested,
+                            ));
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(0.78, 0.0), 0.38, 0.34),
+                                visuals::argb(0.98, nose),
+                                WorldDepth::Tested,
+                            ));
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(1.0, 0.0), 0.2, 0.2),
+                                visuals::argb(0.95, visuals::mix_rgb(nose, [1.0, 0.85, 0.7], 0.35)),
+                                WorldDepth::Tested,
+                            ));
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(0.44, 0.0), 0.5, 0.11),
+                                visuals::argb(0.95, dark),
+                                WorldDepth::Tested,
+                            ));
+                            // Fins at the tail.
+                            for side in [-1.0_f64, 1.0_f64] {
+                                let tail = point_at(-0.42, side * 0.2);
+                                let tip = point_at(-0.72, side * 0.56);
+                                let back = point_at(-0.58, side * 0.48);
+                                lines.push(WorldLine::new(tail, tip, visuals::argb(0.95, dark), 2.4, WorldDepth::Tested));
+                                lines.push(WorldLine::new(tip, back, visuals::argb(0.95, dark), 2.4, WorldDepth::Tested));
+                                lines.push(WorldLine::new(back, point_at(-0.32, side * 0.2), visuals::argb(0.95, dark), 2.4, WorldDepth::Tested));
+                                quads.push(WorldQuad::new(
+                                    visuals::billboard(yaw, point_at(-0.5, side * 0.34), 0.22, 0.3),
+                                    visuals::argb(0.9, dark),
+                                    WorldDepth::Tested,
+                                ));
+                            }
+                            // Bundle of dynamite sticks strapped to the hull.
+                            for (side, y_off) in [(-0.3_f64, 0.0_f64), (0.3, 0.0), (0.0, -0.34)] {
+                                let center = point_at(-0.12 + y_off, side);
+                                quads.push(WorldQuad::new(
+                                    visuals::billboard(yaw, center, 0.19, 0.56),
+                                    visuals::argb(0.98, tnt),
+                                    WorldDepth::Tested,
+                                ));
+                                for band in [-0.12_f64, 0.12] {
+                                    let c = point_at(-0.12 + y_off + band, side);
+                                    lines.push(WorldLine::new(
+                                        [c[0] - right[0] * 0.11, c[1], c[2] - right[2] * 0.11],
+                                        [c[0] + right[0] * 0.11, c[1], c[2] + right[2] * 0.11],
+                                        visuals::argb(0.95, [0.96, 0.9, 0.72]),
+                                        1.8,
+                                        WorldDepth::Tested,
+                                    ));
+                                }
+                            }
+                            // Exhaust plume, flickering every frame.
+                            let flick = 0.8 + 0.2 * ((age % 3) as f32 / 2.0);
+                            let plume = 0.5 + f64::from(t) * 0.5;
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(-0.52, 0.0), 0.34 * plume, 0.5 * plume),
+                                visuals::argb((0.85 * flick).clamp(0.0, 1.0), flame),
+                                WorldDepth::Tested,
+                            ));
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, point_at(-0.74, 0.0), 0.2 * plume, 0.34 * plume),
+                                visuals::argb((0.8 * flick).clamp(0.0, 1.0), [1.0, 0.9, 0.55]),
+                                WorldDepth::Tested,
+                            ));
+                            // Thin centre line keeps the rocket readable at a distance.
+                            lines.push(WorldLine::new(
+                                point_at(-0.48, 0.0),
+                                point_at(1.04, 0.0),
+                                visuals::argb(0.55, [1.0, 0.96, 0.86]),
+                                2.0,
+                                WorldDepth::Tested,
+                            ));
+                        } else {
+                            let e_age = age - ROCKET_FLIGHT_TICKS;
+                            let e_life = (life - ROCKET_FLIGHT_TICKS).max(1);
+                            let v = (e_age as f32 / e_life as f32).clamp(0.0, 1.0);
+                            let efade = (1.0 - v).clamp(0.0, 1.0);
+                            let hot = visuals::mix_rgb(event.accent, [1.0, 0.5, 0.1], 0.65);
+                            let core = visuals::mix_rgb(hot, [1.0, 0.96, 0.75], 0.6);
+                            let center = [at[0], at[1] + 0.35, at[2]];
+                            if e_age < 5 {
+                                let ft = e_age as f32 / 5.0;
+                                let size = 1.6 + f64::from(ft) * 4.0;
+                                quads.push(WorldQuad::new(
+                                    visuals::billboard(yaw, center, size, size),
+                                    visuals::argb(((1.0 - ft) * 0.8).clamp(0.0, 1.0), [1.0, 0.96, 0.85]),
+                                    WorldDepth::Tested,
+                                ));
+                            }
+                            let size = 0.9 + f64::from(v) * 3.8;
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, center, size, size),
+                                visuals::argb((efade * efade * 0.6).clamp(0.0, 1.0), hot),
+                                WorldDepth::Tested,
+                            ));
+                            quads.push(WorldQuad::new(
+                                visuals::billboard(yaw, center, size * 0.55, size * 0.55),
+                                visuals::argb((efade * efade * 0.85).clamp(0.0, 1.0), core),
+                                WorldDepth::Tested,
+                            ));
+                            let r = 0.6 + f64::from(v) * 4.0;
+                            for axis in [0usize, 1, 2] {
+                                let ring_col = visuals::argb(
+                                    (efade * 0.85).clamp(0.0, 1.0),
+                                    if axis == 0 { core } else { hot },
+                                );
+                                for (p0, p1) in visuals::circle(center, r, axis, 28) {
+                                    lines.push(WorldLine::new(p0, p1, ring_col, 2.4, WorldDepth::Tested));
+                                }
+                            }
+                            // Debris and sparks thrown out on ballistic arcs.
+                            let t = f64::from(e_age);
+                            let drag = 0.14;
+                            let travel = (1.0 - (-drag * t).exp()) / drag;
+                            for i in 0..26usize {
+                                let mut rng = visuals::Rng::new(
+                                    event.seed
+                                        ^ (i as u32).wrapping_mul(0x9e37_79b9)
+                                        ^ 0xA5A5_5A5A,
+                                );
+                                let ang = rng.range(0.0, tau);
+                                let spd = rng.range(1.2, 4.0);
+                                let up = rng.range(0.6, 3.4);
+                                let px = at[0] + ang.cos() * spd * travel;
+                                let pz = at[2] + ang.sin() * spd * travel;
+                                let py = at[1] + 0.4 + up * travel - 0.5 * 0.16 * t * t * 0.4;
+                                if py < ground {
+                                    continue;
+                                }
+                                let len = 0.16 + (i % 3) as f64 * 0.09;
+                                let col = visuals::argb(
+                                    (efade * 0.95).clamp(0.0, 1.0),
+                                    match i % 3 {
+                                        0 => [1.0, 0.86, 0.5],
+                                        1 => [1.0, 0.55, 0.2],
+                                        _ => [0.74, 0.72, 0.7],
+                                    },
+                                );
+                                lines.push(WorldLine::new(
+                                    [px, py, pz],
+                                    [px + ang.cos() * len, py + len * 0.4, pz + ang.sin() * len],
+                                    col,
+                                    2.4,
+                                    WorldDepth::Tested,
+                                ));
+                            }
+                            // Rising smoke column.
+                            let smoke_tone = visuals::mix_rgb([0.45, 0.45, 0.5], event.accent, 0.25);
+                            for i in 0..7usize {
+                                let rise = f64::from(v) * 4.2 + i as f64 * 0.55;
+                                let wobble = (i as f64 * 1.7 + t * 0.15).sin() * 0.35;
+                                let sz = 0.7 + i as f64 * 0.16 + f64::from(v) * 0.5;
+                                quads.push(WorldQuad::new(
+                                    visuals::billboard(
+                                        yaw,
+                                        [at[0] + wobble, at[1] + 0.5 + rise, at[2] + wobble * 0.5],
+                                        sz,
+                                        sz * 0.9,
+                                    ),
+                                    visuals::argb(
+                                        (efade * 0.26 * (1.0 - i as f32 / 9.0)).clamp(0.0, 1.0),
+                                        smoke_tone,
+                                    ),
+                                    WorldDepth::Tested,
+                                ));
+                            }
+                            let ring_col = visuals::argb((efade * 0.6).clamp(0.0, 1.0), hot);
+                            for (p0, p1) in visuals::circle(
+                                [at[0], ground + 0.04, at[2]],
+                                0.8 + f64::from(v) * 1.8,
+                                0,
+                                24,
+                            ) {
+                                lines.push(WorldLine::new(p0, p1, ring_col, 1.8, WorldDepth::Tested));
+                            }
                         }
                     }
                 }
