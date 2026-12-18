@@ -1,3 +1,4 @@
+mod account;
 mod freecam;
 mod building;
 mod logic;
@@ -17,7 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::R
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    self, BlockHighlightEvent, BlockPart, BlockScreenEffect, CameraType,
+    self, BlockHighlightEvent, BlockKey, BlockPart, BlockRenderVisibilityEvent, BlockScreenEffect,
+    CameraType,
     ClientAttackTargetEvent, ClientHost,
     ClientTickPostEvent, ComputeFovEvent, ConfigPath, CubeFace, DrawContext, EntityOutlineEvent, EntityRef,
     EquipmentSlot, ExtractBlockScreenEffectEvent, BlockScreenEffectDrawEvent, Flow, GuiDraw,
@@ -27,7 +29,7 @@ use mod_api::{
     LivingSpeedEvent, LoopContext, MouseButtonPostEvent, MouseScrollingEvent, MovementInputEvent, ParticleKey,
     ParticleOptions, Registrar, RegistrationContext, RenderFogEvent, RenderHandEvent, RenderLevelStage,
     RenderLevelStageEvent, RenderLivingPreEvent,
-    ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenClosingEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
     ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
     ScreenRenderPostEvent,
     ScreenTransparentBackgroundEvent, SettingSpec, SoundPlay, Text, WorldDepth, WorldDrawContext,
@@ -61,6 +63,7 @@ const TOGGLE_MACE: &str = "toggle_mace";
 const TOGGLE_REACH: &str = "toggle_reach";
 const TOGGLE_CHAT: &str = "toggle_chatspam";
 const TOGGLE_ZOOM: &str = "toggle_zoom";
+const TOGGLE_XRAY: &str = "toggle_xray";
 const HOLD_FREELOOK: &str = "hold_freelook";
 
 /// Network id of the local player, kept current each client tick.  Parts have
@@ -88,6 +91,10 @@ static PK_DUST_TRANSITION: OnceLock<ParticleKey> = OnceLock::new();
 static PK_FLAME: OnceLock<ParticleKey> = OnceLock::new();
 static WIND_ITEM: OnceLock<ItemKey> = OnceLock::new();
 static SWORD_ITEMS: OnceLock<Vec<ItemKey>> = OnceLock::new();
+/// Last X-Ray toggle pushed to the renderer, synced each client tick.
+static XRAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Blocks X-Ray keeps visible: diamond ore, deepslate diamond ore and ancient debris.
+static XRAY_ORES: OnceLock<[BlockKey; 3]> = OnceLock::new();
 
 /// Air (and a few passable states) answer `is_ladder` for the local player
 /// while Fly or Spider is on. Every wall therefore climbs like a ladder, and
@@ -119,6 +126,103 @@ const MOVES: [&str; 7] = [
     "key.keyboard.left.shift",
     "key.keyboard.left.control",
 ];
+
+/// X-Ray: every block state except diamond ore, deepslate diamond ore and
+/// ancient debris is hidden from the chunk mesher.
+struct XRayPart;
+
+#[mod_api::horizon_part]
+impl BlockPart for XRayPart {
+    fn block_render_visibility(&self, _host: &dyn ClientHost, event: &mut BlockRenderVisibilityEvent) {
+        if !XRAY_ACTIVE.load(Relaxed) {
+            return;
+        }
+        let keep = XRAY_ORES
+            .get()
+            .is_some_and(|ores| ores.contains(&event.state.block()));
+        if !keep {
+            event.hidden = true;
+        }
+    }
+}
+
+type Hwnd = *mut std::ffi::c_void;
+
+#[link(name = "user32")]
+#[allow(non_snake_case)]
+unsafe extern "system" {
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> Hwnd;
+    fn IsIconic(hwnd: Hwnd) -> i32;
+    fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    fn BringWindowToTop(hwnd: Hwnd) -> i32;
+}
+
+/// Brings the running Chapez launcher window back to the foreground, or
+/// starts the installed launcher when no window is open. The game then quits.
+fn return_to_launcher() {
+    let mut title: Vec<u16> = "Chapez \u{2022} Launcher".encode_utf16().collect();
+    title.push(0);
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if !hwnd.is_null() {
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, 9); // SW_RESTORE
+            } else {
+                ShowWindow(hwnd, 5); // SW_SHOW
+            }
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        return;
+    }
+    if let Some(launcher) = locate_launcher() {
+        let _ = std::process::Command::new(launcher).spawn();
+    }
+}
+
+/// Newest `Chapez Launcher.exe` under the launcher install roots.
+fn locate_launcher() -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+
+    fn newest_in(dir: &Path) -> Option<PathBuf> {
+        let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            let candidate = if path.is_dir() {
+                let exe = path.join("Chapez Launcher.exe");
+                exe.is_file().then_some(exe)
+            } else if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("Chapez Launcher.exe"))
+            {
+                Some(path)
+            } else {
+                None
+            };
+            let Some(candidate) = candidate else { continue };
+            let stamp = std::fs::metadata(&candidate)
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(latest, _)| stamp > *latest) {
+                best = Some((stamp, candidate));
+            }
+        }
+        best.map(|(_, path)| path)
+    }
+
+    let mut roots = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("Chapez").join("launcher"));
+    }
+    for key in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(programs) = std::env::var(key) {
+            roots.push(PathBuf::from(programs).join("Chapez").join("launcher"));
+        }
+    }
+    roots.into_iter().find_map(|root| newest_in(&root))
+}
 const VIEWS: [CameraType; 3] = [
     CameraType::FirstPerson,
     CameraType::ThirdPersonBack,
@@ -406,16 +510,11 @@ struct Mod {
     timer_entities: Mutex<Vec<TrackedTimer>>,
     pearl_item: OnceLock<ItemKey>,
     breadcrumbs: Mutex<Vec<[f64; 3]>>,
-    // Custom title screen and the offline account manager.
+    // Custom title screen and the live account nickname.
     acct_loaded: AtomicBool,
-    acct_open: AtomicBool,
-    acct_focus: AtomicBool,
-    acct_input: Mutex<String>,
-    /// Account nickname saved by the manager: applied on the fly, without a relaunch.
+    /// Nickname from `account.json`, shown in place of the launched profile name
+    /// (nametag, chat, Tab list) without a relaunch.
     live_nick: Mutex<String>,
-    acct_skin: AtomicU32,
-    acct_msg: Mutex<String>,
-    acct_msg_good: AtomicBool,
 }
 
 // ---- Modules -------------------------------------------------------------
@@ -498,10 +597,11 @@ static COSMETIC_MODS: [ModDef; 2] = [
     ModDef { key: "trails", label: "Следы", hint: "-" },
     ModDef { key: "cosmetics", label: "Плащ и крылья", hint: "-" },
 ];
-static MISC_MODS: [ModDef; 9] = [
+static MISC_MODS: [ModDef; 10] = [
     ModDef { key: "chestfinder", label: "Поиск сундуков", hint: "-" },
     ModDef { key: "automine", label: "Автодобыча алмазов", hint: "-" },
     ModDef { key: "autotool", label: "Автовыбор инструмента", hint: "-" },
+    ModDef { key: "xray", label: "X-Ray: алмазы и незерит", hint: "J" },
     ModDef { key: "waypoints", label: "Вейпоинты", hint: "-" },
     ModDef { key: "housebuilder", label: "Постройка дома", hint: "-" },
     ModDef { key: "hitsound", label: "Звук удара", hint: "-" },
@@ -1992,15 +2092,6 @@ fn random_account() -> (String, u32) {
     (name, (s as u32) | 1)
 }
 
-fn skin_from_name(name: &str) -> u32 {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in name.bytes() {
-        h ^= b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    h.max(1)
-}
-
 /// Deterministic 8x8 pixel face generated from the account's skin seed.
 fn skin_pixels(seed: u32) -> [[u32; 8]; 8] {
     const SKINS: [u32; 5] = [0xfff2cda6, 0xffe4b183, 0xffc88d61, 0xffa06d47, 0xff775135];
@@ -2073,33 +2164,6 @@ fn skin_pixels(seed: u32) -> [[u32; 8]; 8] {
     px
 }
 
-fn parse_account(text: &str) -> Option<(String, u32)> {
-    fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-        let at = text.find(key)?;
-        let rest = &text[at + key.len()..];
-        let colon = rest.find(':')?;
-        let val = rest[colon + 1..].trim_start();
-        if let Some(stripped) = val.strip_prefix('"') {
-            let end = stripped.find('"')?;
-            Some(&stripped[..end])
-        } else {
-            let end = val
-                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-                .unwrap_or(val.len());
-            Some(&val[..end])
-        }
-    }
-    let name = field(text, "\"name\"")?.to_owned();
-    let skin = field(text, "\"skin\"")
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
-    Some((name, skin))
-}
-
-fn account_json(name: &str, skin: u32) -> String {
-    format!("{{\n  \"name\": \"{name}\",\n  \"skin\": {skin}\n}}\n")
-}
-
 /// The profile name the game was launched with (the launcher passes it as
 /// both `--name` and `HORIZON_PLAYER_NAME`).
 fn profile_base_name() -> &'static str {
@@ -2112,10 +2176,6 @@ fn profile_base_name() -> &'static str {
     })
 }
 
-fn chip_width(nick: &str) -> f32 {
-    31.0 + nick.chars().count().min(16) as f32 * 6.0
-}
-
 struct TitleZones {
     single: [f32; 4],
     multi: [f32; 4],
@@ -2123,11 +2183,9 @@ struct TitleZones {
     icons: [[f32; 4]; 4],
     options: [f32; 4],
     quit: [f32; 4],
-    accounts: [f32; 4],
-    chip: [f32; 4],
 }
 
-fn title_zones(w: f32, h: f32, chip_w: f32) -> TitleZones {
+fn title_zones(w: f32, h: f32) -> TitleZones {
     let cx = (w * 0.5).floor();
     let y = (h * 0.25).floor() + 48.0;
     let icons = std::array::from_fn(|i| [cx - 46.0 + i as f32 * 24.0, y + 72.0, 20.0, 20.0]);
@@ -2138,41 +2196,6 @@ fn title_zones(w: f32, h: f32, chip_w: f32) -> TitleZones {
         icons,
         options: [cx - 100.0, y + 96.0, 98.0, 20.0],
         quit: [cx + 2.0, y + 96.0, 98.0, 20.0],
-        accounts: [10.0, 8.0, 150.0, 18.0],
-        chip: [w - 10.0 - chip_w, 8.0, chip_w, 18.0],
-    }
-}
-
-struct AcctLayout {
-    panel: [f32; 4],
-    close: [f32; 4],
-    preview: [f32; 4],
-    skin: [f32; 4],
-    skin_btn: [f32; 4],
-    input: [f32; 4],
-    random_btn: [f32; 4],
-    save_btn: [f32; 4],
-    cancel_btn: [f32; 4],
-}
-
-fn acct_layout(w: f32, h: f32) -> AcctLayout {
-    let pw = 252.0f32.min(w - 12.0);
-    let ph = 170.0f32.min(h - 8.0);
-    let px = ((w - pw) * 0.5).floor();
-    let py = ((h - ph) * 0.5).floor();
-    let lx = px + 14.0;
-    let rx = px + 96.0;
-    let rw = pw - 96.0 - 14.0;
-    AcctLayout {
-        panel: [px, py, pw, ph],
-        close: [px + pw - 22.0, py + 8.0, 14.0, 14.0],
-        preview: [lx, py + 36.0, 68.0, 52.0],
-        skin: [lx + 14.0, py + 42.0, 40.0, 40.0],
-        skin_btn: [lx, py + 92.0, 68.0, 18.0],
-        input: [rx, py + 46.0, rw, 20.0],
-        random_btn: [rx, py + 86.0, rw, 18.0],
-        save_btn: [rx, py + 108.0, rw - 56.0, 20.0],
-        cancel_btn: [rx + rw - 50.0, py + 108.0, 50.0, 20.0],
     }
 }
 
@@ -2209,27 +2232,6 @@ fn title_button(
     let ty = (y + (h - 9.0) * 0.5).round();
     batch.text(label, [tx + 1.0, ty + 1.0], 0x9904_0a14, false);
     batch.text(label, [tx, ty], color, false);
-}
-
-fn accent_button(
-    batch: &mut dyn DrawContext,
-    rect: [f32; 4],
-    label: &str,
-    hover: bool,
-    accent: u32,
-) {
-    let [x, y, w, h] = rect;
-    let r = (h * 0.24).min(7.0);
-    fill_round(batch, [x, y + 1.5, w, h], r, 0x4004_0a14);
-    fill_round(batch, rect, r, mix_rgb(accent, 0xffffff, if hover { 0.20 } else { 0.04 }) | 0xff00_0000);
-    fill_round(batch, [x + 3.0, y + 1.0, w - 6.0, 1.0], 0.5, 0x66ffffff);
-    if hover {
-        round_outline(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], r + 1.0, with_alpha(accent, 0x66));
-    }
-    let tw = batch.text_width(label);
-    let tx = (x + (w - tw) * 0.5).round();
-    let ty = (y + (h - 9.0) * 0.5).round();
-    batch.text(label, [tx, ty], 0xff101a12, false);
 }
 
 fn title_tooltip(batch: &mut dyn DrawContext, anchor: [f32; 4], text: &str, w: f32) {
@@ -4972,6 +4974,9 @@ impl Hooks for Mod {
             KeyRegistration::new(TOGGLE_ZOOM, "key.keyboard.z").label("key.chapez.zoom"),
         );
         r.register_key_mapping(
+            KeyRegistration::new(TOGGLE_XRAY, "key.keyboard.j").label("key.chapez.xray"),
+        );
+        r.register_key_mapping(
             KeyRegistration::new(HOLD_FREELOOK, "key.keyboard.f6").label("key.chapez.freelook"),
         );
 
@@ -5032,6 +5037,26 @@ impl Hooks for Mod {
         ] {
             r.block_part_tag(tag, Climbable);
         }
+
+        // X-Ray keeps only diamond ore, deepslate diamond ore and ancient debris
+        // visible, so the hiding part must cover every block state: these vanilla
+        // block tags cover all blocks except sugar cane, attached below.
+        let _ = XRAY_ORES.set([
+            r.block_key("minecraft:diamond_ore"),
+            r.block_key("minecraft:deepslate_diamond_ore"),
+            r.block_key("minecraft:ancient_debris"),
+        ]);
+        for tag in [
+            "minecraft:blocks_fluid_flow",
+            "minecraft:washed_away_by_fluids",
+            "minecraft:portals",
+            "minecraft:enchantment_power_transmitter",
+            "minecraft:climbable",
+        ] {
+            r.block_part_tag(tag, XRayPart);
+        }
+        let sugar_cane = r.block_key("minecraft:sugar_cane");
+        r.block_part(sugar_cane, XRayPart);
 
         let specs = [
             SettingSpec::toggle("autototem", "Автототем", false),
@@ -5181,6 +5206,7 @@ impl Hooks for Mod {
             SettingSpec::toggle("modulelist", "Активные функции", true),
             SettingSpec::toggle("scoreboard", "Скрыть таблицу", false),
             SettingSpec::toggle("nickswitcher", "Смена ника", false),
+            SettingSpec::toggle("xray", "X-Ray: алмазы и незерит", false),
             SettingSpec::toggle("xhair_outline", "Обводка прицела", true),
             SettingSpec::toggle("xhair_dot", "Точка в центре", true),
             SettingSpec::toggle("xhair_dynamic", "Динамический отступ", true),
@@ -5440,6 +5466,11 @@ impl Hooks for Mod {
             self.chat_tick.store(0, Relaxed);
             play_ui(host, "minecraft:ui.button.click");
         }
+        while host.consume_click(ID, TOGGLE_XRAY) {
+            let next = !on_mut(host, "xray");
+            set_on(host, "xray", next);
+            play_ui(host, "minecraft:ui.button.click");
+        }
         if host.mod_screen() != Some(ID) {
             while host.consume_click(ID, TOGGLE_MENU) {
                 self.set_menu(true);
@@ -5493,6 +5524,14 @@ impl Hooks for Mod {
         }
 
         if !self.autototem(host) && !self.pearl_chase(host) { self.combat_tick(host); }
+
+        // X-Ray: when its toggle changes (menu or J key), resolve the block
+        // visibility table again. Only a loaded world has geometry to remesh;
+        // the join itself refreshes visibility with the new answer.
+        let xray = on(host, "xray");
+        if XRAY_ACTIVE.swap(xray, Relaxed) != xray && host.local_player().is_some() {
+            host.refresh_render_visibility();
+        }
     }
 
     fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
@@ -5993,6 +6032,25 @@ impl Hooks for Mod {
         }
     }
 
+    /// Client-side: replace profile base name with live nickname in chat messages.
+    /// This hook fires when the client receives a chat message from the server.
+    fn client_chat_received(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::ClientChatReceivedEvent<'_>,
+    ) -> mod_api::Flow {
+        // Replace the launched profile name with the live account nick inside the
+        // decorated line the server sent (chat, action bar, system messages).
+        let base = profile_base_name();
+        if !base.is_empty() {
+            let replaced = self.replace_profile_name_in_text(&event.message);
+            if replaced != *event.message {
+                *event.message = replaced;
+            }
+        }
+        mod_api::Flow::Continue
+    }
+
     // ---- Extra client visuals --------------------------------------------
 
     /// Smooth zoom while the zoom key is held.
@@ -6044,6 +6102,11 @@ impl Hooks for Mod {
     /// Custom crosshair: hides the vanilla one and draws ours in its place.
     fn gui_layer_pre(&self, host: &dyn ClientHost, event: &mut GuiLayerPreEvent<'_>) -> Flow {
         if event.layer == "minecraft:scoreboard_sidebar" && on(host, "scoreboard") {
+            return Flow::Cancel;
+        }
+        if (event.layer == "minecraft:tab_list" || event.layer == "tab_list")
+            && self.draw_live_tab_list(host, event.draw)
+        {
             return Flow::Cancel;
         }
         if event.layer != "minecraft:crosshair" || !on(host, "xhair") {
@@ -6173,35 +6236,6 @@ impl Hooks for Mod {
             self.set_menu(false);
             self.killaura.lock().unwrap_or_else(|p|p.into_inner()).pause(aura::Status::Paused);
         }
-        if event.screen.id == "title" {
-            self.acct_open.store(false, Relaxed);
-            self.acct_focus.store(false, Relaxed);
-        }
-    }
-
-    fn screen_char_typed_pre(
-        &self,
-        _host: &dyn ClientHost,
-        event: &mut ScreenCharTypedPreEvent<'_>,
-    ) -> Flow {
-        if event.screen.id == "title" && self.acct_open.load(Relaxed) {
-            let editing = self.acct_focus.load(Relaxed) && event.modifiers & 0b1110 == 0;
-            if editing {
-                let c = event.c;
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    let mut input = self.acct_input.lock().unwrap_or_else(|p| p.into_inner());
-                    if input.len() < 16 {
-                        input.push(c);
-                        drop(input);
-                        if let Ok(mut msg) = self.acct_msg.lock() {
-                            msg.clear();
-                        }
-                    }
-                }
-            }
-            return Flow::Cancel;
-        }
-        Flow::Continue
     }
 
     fn screen_key_pressed_pre(
@@ -6211,9 +6245,6 @@ impl Hooks for Mod {
     ) -> Flow {
         if host.mod_screen() == Some(ID) {
             return self.key_multi(host, event);
-        }
-        if event.screen.id == "title" && self.acct_open.load(Relaxed) {
-            return self.acct_key(host, event);
         }
         if host.mod_screen() != Some(ID) {
             return Flow::Continue;
@@ -6478,6 +6509,211 @@ impl Mod {
             flags |= ESP_NAMETAGS;
         }
         flags
+    }
+
+    /// Case-insensitive (ASCII) replacement of `base` with `live`, keeping UTF-8
+    /// intact and only matching whole ASCII sequences.
+    fn replace_literal_case_insensitive(text: &str, base: &str, live: &str) -> String {
+        if base.is_empty() || text.is_empty() || base == live {
+            return text.to_owned();
+        }
+        let bytes = text.as_bytes();
+        let needle = base.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if i + needle.len() <= bytes.len()
+                && bytes[i..i + needle.len()]
+                    .iter()
+                    .zip(needle)
+                    .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
+            {
+                out.push_str(live);
+                i += needle.len();
+            } else {
+                let ch = text[i..].chars().next().unwrap_or('\u{fffd}');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    /// Recursively replace the launched profile name with the live nickname in a
+    /// Text tree. Returns the tree unchanged when no live nick differs from the
+    /// profile name, so other players' messages are untouched.
+    fn replace_profile_name_in_text(&self, text: &mod_api::text::Text) -> mod_api::text::Text {
+        let base = profile_base_name();
+        let Some(live) = self.live_display_for(base) else {
+            return text.clone();
+        };
+        Self::replace_name_in_text(text, &base, &live)
+    }
+
+    fn replace_name_in_text(
+        text: &mod_api::text::Text,
+        base: &str,
+        live: &str,
+    ) -> mod_api::text::Text {
+        let mut out = text.clone();
+        out.content = match &text.content {
+            mod_api::text::TextContent::Literal(s) => {
+                mod_api::text::TextContent::Literal(Self::replace_literal_case_insensitive(s, base, live))
+            }
+            mod_api::text::TextContent::Translatable { key, fallback, arguments } => {
+                let args = arguments
+                    .iter()
+                    .map(|arg| Self::replace_name_in_text(arg, base, live))
+                    .collect();
+                mod_api::text::TextContent::Translatable {
+                    key: key.clone(),
+                    fallback: fallback.clone(),
+                    arguments: args,
+                }
+            }
+            other => other.clone(),
+        };
+        out.children = text
+            .children
+            .iter()
+            .map(|child| Self::replace_name_in_text(child, base, live))
+            .collect();
+        out
+    }
+
+    /// Flatten a component tree to plain characters for HUD drawing.
+    fn flatten_text(text: &mod_api::text::Text) -> String {
+        let mut out = String::new();
+        Self::flatten_into(text, &mut out);
+        out
+    }
+
+    fn flatten_into(text: &mod_api::text::Text, out: &mut String) {
+        match &text.content {
+            mod_api::text::TextContent::Literal(value) => out.push_str(value),
+            mod_api::text::TextContent::Translatable {
+                key,
+                fallback,
+                arguments,
+            } => {
+                let mut template = fallback.clone().unwrap_or_else(|| key.clone());
+                for arg in arguments {
+                    let value = Self::flatten_text(arg);
+                    if let Some(pos) = template.find("%s") {
+                        template.replace_range(pos..pos + 2, &value);
+                    } else {
+                        template.push_str(&value);
+                    }
+                }
+                out.push_str(&template);
+            }
+            mod_api::text::TextContent::Keybind(key) => out.push_str(key),
+            _ => {}
+        }
+        for child in &text.children {
+            Self::flatten_into(child, out);
+        }
+    }
+
+    /// Small five-bar latency indicator, like vanilla's ping icon.
+    fn draw_ping_bars(draw: &mut dyn DrawContext, x: f32, y: f32, latency: i32) {
+        let level = if latency < 0 {
+            0
+        } else if latency < 50 {
+            5
+        } else if latency < 100 {
+            4
+        } else if latency < 200 {
+            3
+        } else if latency < 400 {
+            2
+        } else {
+            1
+        };
+        for i in 0..5usize {
+            let h = 2.0 + i as f32 * 1.4;
+            let bx = x + i as f32 * 2.0;
+            let by = y + 8.0 - h;
+            let color = if i < level { GOOD } else { 0x40ffffff };
+            draw.fill([bx, by, 1.4, h], color);
+        }
+    }
+
+    /// Draw our own Tab list so the local player's live nick shows even on a
+    /// remote server, where the list is built from the server's player-info
+    /// packets. Returns false (letting vanilla draw) when there is no live nick.
+    fn draw_live_tab_list(&self, host: &dyn ClientHost, draw: &mut dyn DrawContext) -> bool {
+        let base = profile_base_name();
+        let Some(live) = self.live_display_for(base) else {
+            return false;
+        };
+        let Some(tab) = host.client_session().client_tab_list() else {
+            return false;
+        };
+        if tab.entries.is_empty() {
+            return false;
+        }
+
+        let mut rows: Vec<(String, i32, bool)> = Vec::with_capacity(tab.entries.len());
+        for entry in &tab.entries {
+            let mut name = Self::flatten_text(&entry.display);
+            let me = entry.name.eq_ignore_ascii_case(base);
+            if me {
+                name = Self::replace_literal_case_insensitive(&name, base, &live);
+            }
+            rows.push((name, entry.latency, me));
+        }
+
+        let [w, h] = draw.size();
+        let row_h = 10.0;
+        let line_h = row_h + 1.0;
+        let max_rows = (((h - 60.0) / line_h).floor() as usize).clamp(4, 20);
+        let cols = rows.len().div_ceil(max_rows).clamp(1, 4);
+        let per_col = rows.len().div_ceil(cols).max(1);
+
+        let mut name_w = 0.0f32;
+        for (name, _, _) in &rows {
+            name_w = name_w.max(draw.text_width(name));
+        }
+        let ping_w = 16.0;
+        let cell_w = name_w + ping_w + 16.0;
+        let panel_w = (cols as f32 * cell_w + 16.0).min((w - 16.0).max(60.0));
+        let header_h = tab.header.as_ref().map_or(0.0, |_| 13.0);
+        let footer_h = tab.footer.as_ref().map_or(0.0, |_| 13.0);
+        let body_h = per_col as f32 * line_h;
+        let panel_h = header_h + body_h + footer_h + 12.0;
+        let x = ((w - panel_w) * 0.5).floor();
+        let y = 8.0;
+
+        glass(draw, [x, y, panel_w, panel_h], 6.0, 0xe6070b12, 0x66b4f272);
+
+        let mut cy = y + 6.0;
+        if let Some(header) = &tab.header {
+            let text = Self::flatten_text(header);
+            let tw = draw.text_width(&text);
+            draw.text(&text, [x + (panel_w - tw) * 0.5, cy], TXT, true);
+            cy += 13.0;
+        }
+
+        for (i, (name, latency, me)) in rows.iter().enumerate() {
+            let col = i / per_col;
+            let row = i % per_col;
+            if col >= cols {
+                break;
+            }
+            let cx = x + 8.0 + col as f32 * cell_w;
+            let ry = cy + row as f32 * line_h;
+            let color = if *me { 0xffb4f272 } else { TXT };
+            draw.text(name, [cx, ry], color, false);
+            Self::draw_ping_bars(draw, cx + cell_w - ping_w, ry, *latency);
+        }
+
+        if let Some(footer) = &tab.footer {
+            let text = Self::flatten_text(footer);
+            let tw = draw.text_width(&text);
+            draw.text(&text, [x + (panel_w - tw) * 0.5, y + panel_h - footer_h - 1.0], TXT2, true);
+        }
+        true
     }
 
     fn build_esp(
@@ -7456,7 +7692,7 @@ impl Mod {
         let _ = draw.lines(&lines);
     }
 
-    // ---- Winter title screen and offline accounts -------------------------
+    // ---- Winter title screen ----------------------------------------------
 
     /// Account nickname saved in the manager, shown in place of the launched
     /// profile name for the local player (nametag, chat, Tab list).
@@ -7465,140 +7701,22 @@ impl Mod {
         nickname::live_display(username, profile_base_name(), &live).map(str::to_owned)
     }
 
+    fn account_file() -> Option<ConfigPath> {
+        ConfigPath::new("account.json").ok()
+    }
+
+    /// Reads the nickname from `account.json`, once per start.
     fn load_account(&self, host: &dyn ClientHost) {
         if self.acct_loaded.swap(true, Relaxed) {
             return;
         }
-        let mut name = String::new();
-        let mut skin = 0u32;
-        let mut live = String::new();
-        if let Ok(path) = ConfigPath::new("account.json")
-            && let Ok(bytes) = host.data_files().read(&path)
-            && let Ok(text) = String::from_utf8(bytes)
-            && let Some((n, s)) = parse_account(&text)
-        {
-            if nickname::valid_offline_name(&n) {
-                live = n.clone();
-            }
-            name = n;
-            skin = s;
-        }
-        if !nickname::valid_offline_name(&name) {
-            name = "Steve".to_owned();
-        }
-        if skin == 0 {
-            skin = skin_from_name(&name);
-        }
-        *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name;
-        *self.live_nick.lock().unwrap_or_else(|p| p.into_inner()) = live;
-        self.acct_skin.store(skin, Relaxed);
-    }
-
-    fn set_acct_msg(&self, text: &str, good: bool) {
-        *self.acct_msg.lock().unwrap_or_else(|p| p.into_inner()) = text.to_owned();
-        self.acct_msg_good.store(good, Relaxed);
-    }
-
-    fn open_accounts(&self, host: &dyn ClientHost) {
-        self.load_account(host);
-        self.acct_open.store(true, Relaxed);
-        self.acct_focus.store(true, Relaxed);
-        self.set_acct_msg("", true);
-        play_ui(host, "minecraft:ui.button.click");
-    }
-
-    fn close_accounts(&self, host: &dyn ClientHost) {
-        self.acct_open.store(false, Relaxed);
-        self.acct_focus.store(false, Relaxed);
-        play_ui(host, "minecraft:ui.button.click");
-    }
-
-    fn new_skin(&self, host: &dyn ClientHost) {
-        let old = self.acct_skin.load(Relaxed);
-        let mut seed = xorshift64(time_seed() ^ 0x9e37_79b9 ^ (old as u64).wrapping_mul(0x1000_0001)) as u32 | 1;
-        if seed == old {
-            seed = seed.wrapping_add(2);
-        }
-        self.acct_skin.store(seed, Relaxed);
-        self.set_acct_msg("Новый скин готов — нажмите «Сохранить».", true);
-        play_ui(host, "minecraft:ui.button.click");
-    }
-
-    fn random_account_action(&self, host: &dyn ClientHost) {
-        let (name, skin) = random_account();
-        *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name;
-        self.acct_skin.store(skin, Relaxed);
-        self.acct_focus.store(true, Relaxed);
-        self.set_acct_msg("Случайный ник и скин готовы — нажмите «Сохранить».", true);
-        play_ui(host, "minecraft:ui.button.click");
-    }
-
-    fn save_account(&self, host: &dyn ClientHost) {
-        let name = self
-            .acct_input
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .trim()
-            .to_owned();
-        if !nickname::valid_offline_name(&name) {
-            self.set_acct_msg("Ник: 1–16 символов, латиница, цифры и _", false);
-            play_ui(host, "minecraft:ui.button.click");
-            return;
-        }
-        if self.acct_skin.load(Relaxed) == 0 {
-            self.acct_skin.store(skin_from_name(&name), Relaxed);
-        }
-        let skin = self.acct_skin.load(Relaxed);
-        let json = account_json(&name, skin);
-        let result = ConfigPath::new("account.json")
-            .map_err(|e| format!("{e:?}"))
-            .and_then(|path| {
-                host.data_files()
-                    .write(&path, json.as_bytes())
-                    .map_err(|e| format!("{e:?}"))
-            });
-        match result {
-            Ok(()) => {
-                *self.acct_input.lock().unwrap_or_else(|p| p.into_inner()) = name.clone();
-                *self.live_nick.lock().unwrap_or_else(|p| p.into_inner()) = name.clone();
-                self.set_acct_msg(
-                    &format!("Сохранено! Ник {name} применён сразу — перезапуск не нужен."),
-                    true,
-                );
-            }
-            Err(err) => self.set_acct_msg(&format!("Не удалось сохранить: {err}"), false),
-        }
-        play_ui(host, "minecraft:ui.button.click");
-    }
-
-    fn acct_key(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
-        let first = !event.repeat;
-        match event.key {
-            "key.keyboard.escape" => {
-                if !self.acct_focus.swap(false, Relaxed) {
-                    self.close_accounts(host);
-                }
-            }
-            "key.keyboard.enter" if first => self.save_account(host),
-            "key.keyboard.tab" if first => {
-                let focused = !self.acct_focus.load(Relaxed);
-                self.acct_focus.store(focused, Relaxed);
-            }
-            "key.keyboard.backspace" => {
-                if self.acct_focus.load(Relaxed) {
-                    self.acct_input
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .pop();
-                    self.acct_msg
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .clear();
-                }
-            }
-            _ => {}
-        }
-        Flow::Cancel
+        let saved = Self::account_file()
+            .and_then(|path| host.data_files().read(&path).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| account::parse(&text))
+            .filter(|saved| !saved.name.is_empty());
+        *self.live_nick.lock().unwrap_or_else(|p| p.into_inner()) =
+            saved.map(|saved| saved.name).unwrap_or_default();
     }
 
     fn title_mouse(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
@@ -7606,40 +7724,9 @@ impl Mod {
         let m = event.screen.mouse;
         let w = event.screen.rect[2];
         let h = event.screen.rect[3];
-        if self.acct_open.load(Relaxed) {
-            if event.button != 0 {
-                return Flow::Cancel;
-            }
-            let l = acct_layout(w, h);
-            if point_in(l.close, m) || point_in(l.cancel_btn, m) {
-                self.close_accounts(host);
-                return Flow::Cancel;
-            }
-            if !point_in(l.panel, m) {
-                self.close_accounts(host);
-                return Flow::Cancel;
-            }
-            if point_in(l.input, m) {
-                self.acct_focus.store(true, Relaxed);
-                return Flow::Cancel;
-            }
-            self.acct_focus.store(false, Relaxed);
-            if point_in(l.skin_btn, m) {
-                self.new_skin(host);
-            } else if point_in(l.random_btn, m) {
-                self.random_account_action(host);
-            } else if point_in(l.save_btn, m) {
-                self.save_account(host);
-            }
-            return Flow::Cancel;
-        }
-        if event.button != 0 {
-            return Flow::Continue;
-        }
-        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let zones = title_zones(w, h, chip_width(&nick));
-        if point_in(zones.chip, m) || point_in(zones.accounts, m) {
-            self.open_accounts(host);
+        if event.button == 0 && point_in(title_zones(w, h).quit, m) {
+            return_to_launcher();
+            host.request_client_quit();
             return Flow::Cancel;
         }
         Flow::Continue
@@ -7763,8 +7850,7 @@ impl Mod {
         let t = (self.tick.load(Relaxed) as f32 + partial.clamp(0.0, 1.0)) * 0.05;
         self.draw_winter_scene(batch, w, h, accent, t);
 
-        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let z = title_zones(w, h, chip_width(&nick));
+        let z = title_zones(w, h);
         let hover = |r: [f32; 4]| point_in(r, mouse);
 
         // Logo.
@@ -7804,29 +7890,6 @@ impl Mod {
         }
         title_button(batch, z.options, "Настройки…", hover(z.options), accent, 0);
         title_button(batch, z.quit, "Выйти из игры", hover(z.quit), accent, 0);
-        title_button(batch, z.accounts, "Менеджер аккаунтов", hover(z.accounts), accent, 2);
-
-        // Account chip, top right.
-        let chip = z.chip;
-        let chip_hover = hover(chip) && !self.acct_open.load(Relaxed);
-        fill_round(batch, [chip[0], chip[1] + 1.5, chip[2], chip[3]], 6.0, 0x3304_0a14);
-        fill_round(batch, chip, 6.0, if chip_hover { 0xe6223448 } else { 0xcc101a2a });
-        round_outline(batch, chip, 6.0, if chip_hover { with_alpha(accent, 0xcc) } else { 0x38ffffff });
-        let pixels = skin_pixels(self.acct_skin.load(Relaxed).max(1));
-        let cell = 1.5;
-        let sx = chip[0] + 5.0;
-        let sy = chip[1] + 3.0;
-        for (r, row) in pixels.iter().enumerate() {
-            for (c, color) in row.iter().enumerate() {
-                batch.fill([sx + c as f32 * cell, sy + r as f32 * cell, cell, cell], *color);
-            }
-        }
-        batch.text(
-            &nick,
-            [chip[0] + 24.0, (chip[1] + (chip[3] - 9.0) * 0.5).round()],
-            0xfff2f7ff,
-            false,
-        );
 
         // Falling snow in front of the scene.
         draw_snow(batch, w, h, t);
@@ -7837,134 +7900,6 @@ impl Mod {
         let vw = tracked_w(batch, ver, 0.6);
         tracked(batch, w - vw - 8.0, h - 13.0, ver, 0x66ffffff, 0.6);
 
-        if self.acct_open.load(Relaxed) {
-            self.draw_accounts_panel(host, batch, mouse, w, h, accent);
-        }
-    }
-
-    fn draw_accounts_panel(
-        &self,
-        _host: &dyn ClientHost,
-        batch: &mut dyn DrawContext,
-        mouse: [f32; 2],
-        w: f32,
-        h: f32,
-        accent: u32,
-    ) {
-        batch.fill([0.0, 0.0, w, h], 0xa6040a14);
-        let l = acct_layout(w, h);
-        let hover = |r: [f32; 4]| point_in(r, mouse);
-        let [px, py, pw, ph] = l.panel;
-
-        // Glass panel.
-        fill_round(batch, [px - 4.0, py + 6.0, pw + 8.0, ph], 15.0, 0x3304_0a14);
-        fill_round(batch, [px - 1.0, py - 1.0, pw + 2.0, ph + 2.0], 11.0, with_alpha(accent, 0x2e));
-        fill_round(batch, l.panel, 10.0, 0xe60c1524);
-        fill_round(batch, [px + 1.0, py + 1.0, pw - 2.0, ph * 0.42], 9.0, 0x0effffff);
-        round_outline(batch, l.panel, 10.0, with_alpha(accent, 0x96));
-        batch.fill([px + 14.0, py + 1.0, pw - 28.0, 1.0], 0x40ffffff);
-
-        // Header.
-        tracked(batch, px + 14.0, py + 12.0, "МЕНЕДЖЕР АККАУНТОВ", 0xfff4f8ff, 0.4);
-        let close_hover = hover(l.close);
-        if close_hover {
-            fill_round(
-                batch,
-                [l.close[0] - 2.0, l.close[1] - 2.0, l.close[2] + 4.0, l.close[3] + 4.0],
-                4.0,
-                0x33ffffff,
-            );
-        }
-        let xw = batch.text_width("x");
-        batch.text(
-            "x",
-            [
-                l.close[0] + (l.close[2] - xw) * 0.5,
-                l.close[1] + (l.close[3] - 9.0) * 0.5,
-            ],
-            if close_hover { 0xffffffff } else { 0x99ffffff },
-            false,
-        );
-        batch.fill([px + 14.0, py + 27.0, pw - 28.0, 1.0], 0x1cffffff);
-
-        // Skin preview.
-        let pv = l.preview;
-        fill_round(batch, pv, 6.0, 0xb3060b13);
-        round_outline(batch, pv, 6.0, 0x30ffffff);
-        let seed = self.acct_skin.load(Relaxed).max(1);
-        let pixels = skin_pixels(seed);
-        let cell = 5.0;
-        for (r, row) in pixels.iter().enumerate() {
-            for (c, color) in row.iter().enumerate() {
-                batch.fill(
-                    [l.skin[0] + c as f32 * cell, l.skin[1] + r as f32 * cell, cell, cell],
-                    *color,
-                );
-            }
-        }
-        batch.fill([pv[0] + 2.0, pv[1] + 2.0, pv[2] - 4.0, 1.0], 0x33ffffff);
-        title_button(batch, l.skin_btn, "Новый скин", hover(l.skin_btn), accent, 0);
-
-        // Nick field.
-        let focused = self.acct_focus.load(Relaxed);
-        let input_rect = l.input;
-        let input_hover = hover(input_rect);
-        fill_round(batch, input_rect, 5.0, 0xcc070c15);
-        round_outline(
-            batch,
-            input_rect,
-            5.0,
-            if focused {
-                with_alpha(accent, 0xe6)
-            } else if input_hover {
-                0x66ffffff
-            } else {
-                0x33ffffff
-            },
-        );
-        if focused {
-            round_outline(
-                batch,
-                [input_rect[0] - 1.0, input_rect[1] - 1.0, input_rect[2] + 2.0, input_rect[3] + 2.0],
-                6.0,
-                with_alpha(accent, 0x3c),
-            );
-        }
-        let nick = self.acct_input.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let text_y = (input_rect[1] + (input_rect[3] - 9.0) * 0.5).round();
-        if nick.is_empty() {
-            batch.text("Введите ник", [input_rect[0] + 6.0, text_y], 0x66ffffff, false);
-        } else {
-            batch.text(&nick, [input_rect[0] + 6.0, text_y], 0xfff4f8ff, false);
-        }
-        if focused && (self.tick.load(Relaxed) / 10) % 2 == 0 {
-            let nw = batch.text_width(&nick);
-            batch.fill(
-                [input_rect[0] + 7.0 + nw, input_rect[1] + 5.0, 1.0, 10.0],
-                with_alpha(accent, 0xf0),
-            );
-        }
-        batch.text("A-Z, a-z, 0-9 и _", [input_rect[0] + 1.0, input_rect[1] + 24.0], 0x7affffff, false);
-
-        title_button(batch, l.random_btn, "Случайный ник", hover(l.random_btn), accent, 0);
-        accent_button(batch, l.save_btn, "Сохранить", hover(l.save_btn), accent);
-        title_button(batch, l.cancel_btn, "Закрыть", hover(l.cancel_btn), accent, 0);
-
-        // Message / hint.
-        let msg = self.acct_msg.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if msg.is_empty() {
-            wrapped_text(
-                batch,
-                "Ник применится сразу, без перезапуска. Скин обновится при следующем запуске через лаунчер.",
-                [px + 14.0, py + 136.0],
-                pw - 28.0,
-                0x66ffffff,
-                2,
-            );
-        } else {
-            let color = if self.acct_msg_good.load(Relaxed) { GOOD } else { BAD };
-            wrapped_text(batch, &msg, [px + 14.0, py + 136.0], pw - 28.0, color, 3);
-        }
     }
 
     fn draw_glass_block(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext, accent: u32) {

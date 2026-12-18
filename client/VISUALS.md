@@ -10,6 +10,8 @@ The native mod keeps version 3.0.0 to match the installed Horizon camera patch.
 - Page Up / Page Down: select a setting; Left / Right adjusts it.
 - Mouse wheel: scroll the module list or the settings panel under the pointer.
 - Z: hold for smooth zoom when enabled.
+- J: toggle the X-Ray module (shows only diamond ore, deepslate diamond ore
+  and ancient debris).
 - F6: hold for Freelook when enabled; release to restore the previous camera.
 - Configs: select a preset or slot, then use the explicit APPLY, LOAD or SAVE button.
 - R: toggle Scaffold in Movement. Hold solid building blocks; Auto Walk advances
@@ -22,7 +24,7 @@ The native mod keeps version 3.0.0 to match the installed Horizon camera patch.
   Both builders use normal reach, inventory and server permissions; rejected
   placements retry after one second. Existing nonreplaceable blocks are preserved.
 
-## Winter title screen and offline accounts
+## Winter title screen and live nickname
 
 The vanilla panorama title is replaced by a custom winter scene: night sky, aurora
 ribbons, twinkling stars, moon halo, snowy mountains and pines, snow drifts and
@@ -30,21 +32,36 @@ falling snow. The lookup/layout still follows the vanilla title hitboxes, so the
 glass buttons for Singleplayer, Multiplayer, Realms, the four icon buttons,
 Options and Quit keep working exactly as before, including disabled states.
 
-- The "Менеджер аккаунтов" button and the account chip in the top-right corner
-  open the built-in account manager.
-- Nicknames are validated (`1–16` characters, `A-Z`, `a-z`, `0-9`, `_`).
-- The "Случайный ник" button generates a winter-themed nickname and a new skin.
-- The skin preview is a deterministic 8x8 pixel face generated from the saved
-  skin seed; "Новый скин" picks another seed.
-- "Сохранить" writes `account.json` (`{"name": "...", "skin": <seed>}`) to the
-  mod data folder (`<game_dir>/horizon-mod-data/chapez_client/`) and applies the
-  nickname immediately in the running game — nametag, chat and the Tab player
-  list switch to the new name without a restart (a live profile-name override
-  through the `player_name_format` and `player_tab_list_name_format` hooks).
-  The launcher also reads that name on the next start and passes it to Horizon
-  as `--name`, so after a relaunch it becomes the real offline profile.
-- In the manager Enter saves, Tab toggles the text focus, Escape closes the
-  modal; typed characters are accepted only in the focused nickname field.
+- The built-in Account Manager (button, panel and account chip) has been removed
+  from the title screen; the title screen only draws the winter scene and the
+  vanilla buttons.
+- Clicking "Выйти из игры" restores the running "Chapez • Launcher" window
+  (minimized or behind the game), brings it to the foreground and quits the
+  game; if no launcher window is found, the installed `Chapez Launcher.exe` is
+  started from Program Files or LocalAppData before the game exits.
+- The mod still reads `account.json`
+  (`{"name": "...", "skin": <seed>}`) from the mod data folder
+  (`<game_dir>/horizon-mod-data/chapez_client/`) once per start and applies its
+  nickname live as a display-name override for the local player (`player_name_format`
+  and `player_tab_list_name_format` hooks — nametag, chat and Tab list).
+- The launcher window has no nickname input: the nickname is read from
+  `account.json` (falling back to `launcher-settings.json`, then `player`),
+  shown read-only, passed to Horizon as `--name`, and the launcher builds the
+  matching 64×64 skin (`skin.png`).
+
+## X-Ray (diamond ore and ancient debris)
+
+The `xray` module in Misc ("X-Ray: алмазы и незерит", hotkey J) hides every block
+state except `minecraft:diamond_ore`, `minecraft:deepslate_diamond_ore` and
+`minecraft:ancient_debris`. The block render-visibility part is attached through
+vanilla block tags covering all blocks (plus an explicit entry for sugar cane),
+so the chunk mesher drops all other terrain and the target ores stay visible
+through the world.
+
+- Toggle with J in game or from the module menu; the setting is saved and
+  re-applied on the next world join.
+- Only the three ore block states are kept; all other blocks, fluids and plants
+  are hidden.
 
 ## Glass block
 
@@ -63,12 +80,14 @@ sliding over the top and front faces.
 
 ## Changes
 
-- Custom winter title screen, account chip and offline account manager with
-  procedural 8x8 skin preview and `account.json` persistence. The launcher now
-  turns the same skin seed into a real 64x64 RGBA skin (`skin.png` in the mod
-  data folder) and passes it to Horizon through `HORIZON_OFFLINE_SKIN` and
-  `HORIZON_OFFLINE_SKIN_MODEL=classic`, so the player's body, arms and legs
-  match the face preview from the account manager.
+- Custom winter title screen with `account.json` live nickname persistence
+  (Account Manager removed in v1.0.10; "Выйти из игры" returns to the launcher).
+  The launcher turns the skin seed into a real 64x64 RGBA skin (`skin.png` in
+  the mod data folder) and passes it to Horizon through `HORIZON_OFFLINE_SKIN`
+  and `HORIZON_OFFLINE_SKIN_MODEL=classic`, so the player's body, arms and legs
+  match the launcher preview.
+- X-Ray module (J): keeps only diamond ore, deepslate diamond ore and ancient
+  debris visible; all other block states are hidden from the chunk mesher.
 - KillAura V6 with two modes: "V6: ПРЕДИКТ" aims ahead of the target — over a
   wall for a crit when the wall top is lower, or through the nearest wall end
   when the opening is closer; "V6: ФАНТАЙМ" aims with noise at the nearest
@@ -95,10 +114,10 @@ sliding over the top and front faces.
 - Clear Water removes the underwater overlay and water fog; Clear Lava removes lava fog.
 - Freelook follows the player and checks camera obstruction.
 - Nick Switcher changes the local player's display name in name tags, chat and the player list; it does not alter the actual offline profile or saved-world identity.
-- Live nickname: saving a nickname in the account manager replaces the launched
+- Live nickname: the nickname saved in `account.json` replaces the launched
   profile name for the local player on the fly (nametag, chat, Tab list) via the
-  name-format hooks; no restart is needed. Account data is still written to
-  `account.json` for the next launch.
+  name-format hooks; no restart is needed. The launcher reads the same
+  `account.json` and shows the nickname without an input field.
 - Trails and particle cosmetics follow the player rather than the third-person camera.
 - Kill effects require a reported death; unloading a target no longer triggers a false kill effect.
 - New visual settings persist in slots. Read/write errors are reported. Reset keeps saved slots.
@@ -119,11 +138,10 @@ Offline ping may be unknown and is shown as `-- ms`.
 The title screen override applies only to the `title` screen; world select, options,
 multiplayer and other vanilla screens remain unchanged. Custom title buttons reuse the
 vanilla hitboxes, so button positions are fixed by the game's title layout.
-The account manager is drawn inside the title screen; a saved nickname is
-applied live to the current session, and the launcher also passes it as
-`--name` on the next start. The live override is a display-name substitution
-for the local player (nametag, chat, Tab list); it does not change the
-saved-world player data or the UUID.
+The live nickname is read from `account.json` at start and applied as a
+display-name substitution for the local player (nametag, chat, Tab list); it
+does not change the saved-world player data or the UUID. The launcher passes
+the saved name as `--name` on the next start.
 
 ## Build and launch
 
